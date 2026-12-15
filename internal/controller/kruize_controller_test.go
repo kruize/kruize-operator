@@ -315,7 +315,7 @@ var _ = Describe("Kruize Controller", func() {
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
-						Namespace:         "test",
+						Namespace:         "default",
 						Autotune_image:    constants.GetDefaultAutotuneImage(),
 						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
@@ -402,7 +402,7 @@ var _ = Describe("Kruize Controller", func() {
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
-						Namespace:         testNamespace,
+						Namespace:         "default",
 						Autotune_image:    constants.GetDefaultAutotuneImage(),
 						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
@@ -499,6 +499,51 @@ var _ = Describe("Kruize Controller", func() {
 			fetched := &kruizev1alpha1.Kruize{}
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace}, fetched)).To(Succeed())
 			Expect(fetched.GetFinalizers()).NotTo(ContainElement(kruizev1alpha1.KruizeFinalizer))
+		})
+
+		It("should not run cleanup when deleting a CR that targets another namespace", func() {
+			// Fixed-name cluster-scoped resources are shared by every Kruize install, so a
+			// CR that was never deployed must not be allowed to delete them on its way out.
+			generator := utils.NewKruizeResourceGenerator("some-other-namespace", "", "", "",
+				constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			shared := generator.ClusterScopedResources()[0]
+			Expect(k8sClient.Create(ctx, shared)).To(Succeed())
+			defer func() {
+				_ = k8sClient.Delete(ctx, shared)
+			}()
+
+			kruize := &kruizev1alpha1.Kruize{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "test-kruize-stale-cross-ns",
+					Namespace:  "default",
+					Finalizers: []string{kruizev1alpha1.KruizeFinalizer},
+				},
+				Spec: kruizev1alpha1.KruizeSpec{
+					Cluster_type: constants.ClusterTypeOpenShift,
+					Namespace:    "some-other-namespace",
+				},
+			}
+			Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, kruize)).To(Succeed())
+
+			reconciler := &KruizeReconciler{
+				Client:           k8sClient,
+				Scheme:           k8sClient.Scheme(),
+				OperandNamespace: "default",
+			}
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			By("verifying the CR was released")
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
+				&kruizev1alpha1.Kruize{})).To(MatchError(ContainSubstring("not found")))
+
+			By("verifying the shared cluster-scoped resource survived")
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: shared.GetName()},
+				shared.DeepCopyObject().(client.Object))).To(Succeed())
 		})
 
 		It("should reject spec.namespace pointing at another namespace without requeuing", func() {

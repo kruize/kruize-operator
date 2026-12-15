@@ -126,31 +126,42 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, err
 	}
 
-	// Only CRs in the operator's own namespace are acted upon. A CR elsewhere is
-	// ignored, but any finalizer left by an older release is stripped first (without
-	// running cleanup) so the CR and its namespace stay deletable.
+	// Scope checks run on every path, including deletion. An out-of-scope CR is never
+	// acted upon, and any finalizer left on it by an older release is stripped WITHOUT
+	// running cleanup. Stripping matters twice over: the CR (and its namespace) stays
+	// deletable, and the CR cannot make the operator run finalizeKruize, which deletes
+	// cluster-scoped resources by fixed name and would take down the real installation.
+
+	// A CR in another namespace is simply not ours.
 	if req.Namespace != r.OperandNamespace {
 		logger.Info("Ignoring Kruize outside the operator namespace",
 			"operandNamespace", r.OperandNamespace)
 		return ctrl.Result{}, common.RemoveFinalizer(ctx, r.Client, kruize, kruizev1alpha1.KruizeFinalizer)
 	}
 
-	// Validate the spec early, before adding a finalizer, so invalid configurations are
-	// rejected immediately. These are permanently invalid: TerminalError stops the
-	// controller from requeuing them forever.
+	// A CR targeting another namespace is permanently invalid: TerminalError stops the
+	// controller from requeuing it forever.
+	if kruize.Spec.Namespace != req.Namespace {
+		if err := common.RemoveFinalizer(ctx, r.Client, kruize, kruizev1alpha1.KruizeFinalizer); err != nil {
+			return ctrl.Result{}, err
+		}
+		if common.IsBeingDeleted(kruize) {
+			return ctrl.Result{}, nil
+		}
+		err := fmt.Errorf("spec.namespace %q must match the namespace of the Kruize resource (%q)",
+			kruize.Spec.Namespace, req.Namespace)
+		logger.Error(err, "Invalid target namespace specified")
+		return ctrl.Result{}, reconcile.TerminalError(err)
+	}
+
+	// Validate the rest of the spec before adding a finalizer, so invalid
+	// configurations are rejected immediately.
 	if !common.IsBeingDeleted(kruize) {
 		cluster_type := kruize.Spec.Cluster_type
 		if !constants.IsValidClusterType(cluster_type) {
 			err := fmt.Errorf("unsupported cluster type: %s. Supported types are: %s",
 				cluster_type, strings.Join(constants.SupportedClusterTypes, ", "))
 			logger.Error(err, "Invalid cluster type specified")
-			return ctrl.Result{}, reconcile.TerminalError(err)
-		}
-
-		if kruize.Spec.Namespace != req.Namespace {
-			err := fmt.Errorf("spec.namespace %q must match the namespace of the Kruize resource (%q)",
-				kruize.Spec.Namespace, req.Namespace)
-			logger.Error(err, "Invalid target namespace specified")
 			return ctrl.Result{}, reconcile.TerminalError(err)
 		}
 	}

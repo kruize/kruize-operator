@@ -30,6 +30,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -95,9 +96,18 @@ func main() {
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
-		// Watch only the operator's own namespace. Cluster-scoped objects are unaffected.
+		// Operands are watched only in the operator's own namespace; cluster-scoped
+		// objects are unaffected. Kruize CRs are the exception: they are watched
+		// everywhere so that a CR left in another namespace by an older release still
+		// gets its finalizer stripped and can be deleted. Such CRs are never acted
+		// upon - see KruizeReconciler.Reconcile.
 		Cache: cache.Options{
 			DefaultNamespaces: map[string]cache.Config{operandNamespace: {}},
+			ByObject: map[client.Object]cache.ByObject{
+				&kruizev1alpha1.Kruize{}: {
+					Namespaces: map[string]cache.Config{cache.AllNamespaces: {}},
+				},
+			},
 		},
 		Metrics: utils.GetMetricsOptions(metricsAddr, secureMetrics, enableHTTP2),
 		WebhookServer:          webhookServer,

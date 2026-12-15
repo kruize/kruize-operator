@@ -138,9 +138,15 @@ lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
 build: manifests generate fmt vet ## Build manager binary.
 	go build -o bin/manager cmd/main.go
 
+# Namespace the locally-run controller manages. In a cluster this comes from the
+# downward API (config/manager/manager.yaml). For `make run` it follows the same
+# convention as the deploy overlays: openshift-tuning for OpenShift, monitoring for
+# Minikube/KIND (make run OVERLAY=local). Override directly with POD_NAMESPACE=<ns>.
+POD_NAMESPACE ?= $(if $(filter local,$(OVERLAY)),monitoring,openshift-tuning)
+
 .PHONY: run
-run: manifests generate fmt vet ## Run a controller from your host.
-	go run ./cmd/main.go
+run: manifests generate fmt vet ## Run a controller from your host. Use OVERLAY=local (monitoring) or POD_NAMESPACE=<ns>.
+	POD_NAMESPACE=$(POD_NAMESPACE) go run ./cmd/main.go
 
 # If you wish to build the manager image targeting other platforms you can use the --platform flag.
 # (i.e. docker build --platform linux/arm64). However, you must enable docker buildKit for it.

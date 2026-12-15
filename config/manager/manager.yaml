@@ -57,6 +57,12 @@ spec:
         - --metrics-bind-address=:8443
         image: controller:latest
         name: manager
+        env:
+        # The operator only manages Kruize in its own namespace; it exits if this is unset.
+        - name: POD_NAMESPACE
+          valueFrom:
+            fieldRef:
+              fieldPath: metadata.namespace
         ports:
           - containerPort: 8443
             name: metrics

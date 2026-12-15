@@ -30,8 +30,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/serializer/yaml"
 
 	// runtime for finding directorys
 	DirRuntime "runtime"
@@ -54,6 +52,10 @@ import (
 type KruizeReconciler struct {
 	client.Client
 	Scheme *runtime.Scheme
+	// OperandNamespace is the only namespace in which Kruize CRs are acted upon.
+	// It is the operator's own namespace (POD_NAMESPACE). Empty means nothing is
+	// reconciled, so an unset value fails closed.
+	OperandNamespace string
 }
 
 //+kubebuilder:rbac:groups=kruize.io,resources=kruizes,verbs=get;list;watch;update;patch
@@ -124,17 +126,32 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, err
 	}
 
-	fmt.Println("kruize object base: ", kruize.Spec)
+	// Only CRs in the operator's own namespace are acted upon. A CR elsewhere is
+	// ignored, but any finalizer left by an older release is stripped first (without
+	// running cleanup) so the CR and its namespace stay deletable.
+	if req.Namespace != r.OperandNamespace {
+		logger.Info("Ignoring Kruize outside the operator namespace",
+			"operandNamespace", r.OperandNamespace)
+		return ctrl.Result{}, common.RemoveFinalizer(ctx, r.Client, kruize, kruizev1alpha1.KruizeFinalizer)
+	}
 
-	// Validate cluster type early, before adding finalizer
-	// This ensures invalid configurations are rejected immediately
+	// Validate the spec early, before adding a finalizer, so invalid configurations are
+	// rejected immediately. These are permanently invalid: TerminalError stops the
+	// controller from requeuing them forever.
 	if !common.IsBeingDeleted(kruize) {
 		cluster_type := kruize.Spec.Cluster_type
 		if !constants.IsValidClusterType(cluster_type) {
 			err := fmt.Errorf("unsupported cluster type: %s. Supported types are: %s",
 				cluster_type, strings.Join(constants.SupportedClusterTypes, ", "))
 			logger.Error(err, "Invalid cluster type specified")
-			return ctrl.Result{}, err
+			return ctrl.Result{}, reconcile.TerminalError(err)
+		}
+
+		if kruize.Spec.Namespace != req.Namespace {
+			err := fmt.Errorf("spec.namespace %q must match the namespace of the Kruize resource (%q)",
+				kruize.Spec.Namespace, req.Namespace)
+			logger.Error(err, "Invalid target namespace specified")
+			return ctrl.Result{}, reconcile.TerminalError(err)
 		}
 	}
 
@@ -570,60 +587,6 @@ func (r *KruizeReconciler) reconcileNamespacedResource(ctx context.Context, owne
 	return nil
 }
 
-func (r *KruizeReconciler) applyYAMLString(ctx context.Context, yamlContent string, namespace string) error {
-	fmt.Printf("Applying YAML content (size: %d bytes) to namespace: %s\n", len(yamlContent), namespace)
-
-	docs := strings.Split(yamlContent, "---")
-
-	// Create namespace first if it doesn't exist
-	if namespace != "" {
-		err := r.ensureNamespace(ctx, namespace)
-		if err != nil {
-			fmt.Printf("Warning: failed to ensure namespace %s: %v\n", namespace, err)
-		}
-	}
-
-	var successCount, failCount int
-
-	for i, doc := range docs {
-		if strings.TrimSpace(doc) == "" {
-			continue
-		}
-
-		obj := &unstructured.Unstructured{}
-		dec := yaml.NewDecodingSerializer(unstructured.UnstructuredJSONScheme)
-		_, _, err := dec.Decode([]byte(doc), nil, obj)
-		if err != nil {
-			fmt.Printf("Warning: failed to decode YAML document %d: %v\n", i, err)
-			failCount++
-			continue
-		}
-
-		// Handle namespace setting
-		objNamespace := obj.GetNamespace()
-		if objNamespace == "" && namespace != "" && !r.isClusterScopedResource(obj.GetKind()) {
-			obj.SetNamespace(namespace)
-		}
-
-		// Apply the object
-		err = r.Client.Patch(ctx, obj, client.Apply, &client.PatchOptions{
-			FieldManager: "kruize-operator",
-			Force:        &[]bool{true}[0],
-		})
-
-		if err != nil {
-			fmt.Printf("Warning: failed to apply %s/%s: %v\n", obj.GetKind(), obj.GetName(), err)
-			failCount++
-		} else {
-			fmt.Printf("Successfully applied %s/%s\n", obj.GetKind(), obj.GetName())
-			successCount++
-		}
-	}
-
-	fmt.Printf("Applied %d resources successfully, %d failed\n", successCount, failCount)
-	return nil
-}
-
 // SetupWithManager sets up the controller with the Manager.
 func (r *KruizeReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	fmt.Println("Setting up the controller with the Manager")
@@ -639,29 +602,3 @@ func RootDir() string {
 	return filepath.Dir(d)
 }
 
-func (r *KruizeReconciler) ensureNamespace(ctx context.Context, name string) error {
-	ns := &corev1.Namespace{}
-	err := r.Client.Get(ctx, client.ObjectKey{Name: name}, ns)
-	if err != nil && errors.IsNotFound(err) {
-		ns = &corev1.Namespace{
-			ObjectMeta: v1.ObjectMeta{
-				Name: name,
-			},
-		}
-		return r.Client.Create(ctx, ns)
-	}
-	return err
-}
-
-func (r *KruizeReconciler) isClusterScopedResource(kind string) bool {
-	clusterScopedResources := []string{
-		"ClusterRole", "ClusterRoleBinding", "PersistentVolume", "StorageClass",
-		"CustomResourceDefinition", "Namespace", "SecurityContextConstraints",
-	}
-	for _, resource := range clusterScopedResources {
-		if kind == resource {
-			return true
-		}
-	}
-	return false
-}

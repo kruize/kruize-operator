@@ -17,6 +17,7 @@ limitations under the License.
 package main
 
 import (
+	"errors"
 	"flag"
 	"os"
 
@@ -28,6 +29,7 @@ import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -81,8 +83,22 @@ func main() {
 		TLSOpts: utils.GetTLSOpts(enableHTTP2),
 	})
 
+	// The operator only manages Kruize in its own namespace. Fail closed rather than
+	// guessing a namespace: POD_NAMESPACE is injected via the downward API in
+	// config/manager/manager.yaml.
+	operandNamespace := os.Getenv("POD_NAMESPACE")
+	if operandNamespace == "" {
+		setupLog.Error(errors.New("POD_NAMESPACE is not set"),
+			"unable to determine the operator namespace; set POD_NAMESPACE via the downward API")
+		os.Exit(1)
+	}
+
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
 		Scheme: scheme,
+		// Watch only the operator's own namespace. Cluster-scoped objects are unaffected.
+		Cache: cache.Options{
+			DefaultNamespaces: map[string]cache.Config{operandNamespace: {}},
+		},
 		Metrics: utils.GetMetricsOptions(metricsAddr, secureMetrics, enableHTTP2),
 		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: probeAddr,
@@ -109,8 +125,9 @@ func main() {
 	}
 
 	if err = (&controller.KruizeReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:           mgr.GetClient(),
+		Scheme:           mgr.GetScheme(),
+		OperandNamespace: operandNamespace,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Kruize")
 		os.Exit(1)

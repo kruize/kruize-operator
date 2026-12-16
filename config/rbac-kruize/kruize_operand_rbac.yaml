@@ -46,6 +46,9 @@ rules:
   - apiGroups: ["metrics.k8s.io"]
     resources: ["pods", "nodes"]
     verbs: ["get", "list"]
+  # Cluster-wide read, deliberately: Kruize discovers Prometheus rather than
+  # being told where it is. The old rule's resourceNames: ["*"] matched the
+  # literal name "*" and granted nothing, so this is a real widening.
   - apiGroups: ["monitoring.coreos.com"]
     resources: ["prometheuses", "alertmanagers", "servicemonitors"]
     verbs: ["get", "list", "watch"]

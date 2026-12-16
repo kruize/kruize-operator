@@ -149,8 +149,14 @@ spec:
                     type: array
                 type: object
               namespace:
-                description: Target namespace for Kruize deployment
+                description: |-
+                  Namespace Kruize is deployed into. It must equal the namespace of this
+                  Kruize resource, which must in turn be the operator's own namespace:
+                  Kruize is only ever deployed alongside the operator. Immutable.
                 type: string
+                x-kubernetes-validations:
+                - message: namespace is immutable
+                  rule: self == oldSelf
               optimizer_image:
                 description: Container image for Kruize Optimizer
                 type: string

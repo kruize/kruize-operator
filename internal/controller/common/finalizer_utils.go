@@ -55,8 +55,11 @@ func AddFinalizer(ctx context.Context, c client.Client, obj client.Object, final
 
 	log.Info("adding finalizer to object", "namespace", obj.GetNamespace(), "name", obj.GetName(), "finalizer", finalizer)
 
-	// Create a patch to add the finalizer
-	patch := client.MergeFrom(obj.DeepCopyObject().(client.Object))
+	// Create a patch to add the finalizer. A merge patch replaces the whole
+	// finalizer list, so the optimistic lock is required: without it a finalizer
+	// another controller added since our read would be silently dropped. On
+	// conflict the reconcile just retries with a fresh read.
+	patch := client.MergeFromWithOptions(obj.DeepCopyObject().(client.Object), client.MergeFromWithOptimisticLock{})
 	controllerutil.AddFinalizer(obj, finalizer)
 
 	err := c.Patch(ctx, obj, patch)
@@ -84,8 +87,10 @@ func RemoveFinalizer(ctx context.Context, c client.Client, obj client.Object, fi
 
 	log.Info("removing finalizer from object", "namespace", obj.GetNamespace(), "name", obj.GetName(), "finalizer", finalizer)
 
-	// Create a patch to remove the finalizer
-	patch := client.MergeFrom(obj.DeepCopyObject().(client.Object))
+	// Create a patch to remove the finalizer. Optimistic lock for the same
+	// reason as AddFinalizer: the merge patch carries the full list, so a
+	// concurrent change must lose the write rather than clobber it.
+	patch := client.MergeFromWithOptions(obj.DeepCopyObject().(client.Object), client.MergeFromWithOptimisticLock{})
 	controllerutil.RemoveFinalizer(obj, finalizer)
 
 	err := c.Patch(ctx, obj, patch)

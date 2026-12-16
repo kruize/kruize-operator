@@ -774,7 +774,7 @@ func (g *KruizeResourceGenerator) kruizeDBDeployment() *appsv1.Deployment {
 					},
 				},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: "kruize-sa",
+					ServiceAccountName: constants.OperandServiceAccount,
 					Containers: []corev1.Container{
 						{
 							Name:            "kruize-db",
@@ -861,7 +861,7 @@ func (g *KruizeResourceGenerator) kruizeDeployment() *appsv1.Deployment {
 					},
 				},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: "kruize-sa",
+					ServiceAccountName: constants.OperandServiceAccount,
 					InitContainers: []corev1.Container{
 						{
 							Name:            "wait-for-kruize-db",
@@ -1345,7 +1345,7 @@ func (g *KruizeResourceGenerator) kruizeDBDeploymentKubernetes() *appsv1.Deploym
 					// Matches the OpenShift path. Previously this ran as the
 					// namespace's default SA, which is why the Kubernetes
 					// ClusterRoleBindings used to target "default".
-					ServiceAccountName: "kruize-sa",
+					ServiceAccountName: constants.OperandServiceAccount,
 					Containers: []corev1.Container{
 						{
 							Name:            "kruize-db",
@@ -1484,7 +1484,7 @@ func (g *KruizeResourceGenerator) kruizeDeploymentKubernetes() *appsv1.Deploymen
 				Spec: corev1.PodSpec{
 					// Matches the OpenShift path; the static operand RBAC binds
 					// kruize-sa, not the namespace's default SA.
-					ServiceAccountName: "kruize-sa",
+					ServiceAccountName: constants.OperandServiceAccount,
 					InitContainers: []corev1.Container{
 						{
 							Name:            "wait-for-kruize-db",

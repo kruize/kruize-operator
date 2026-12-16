@@ -11,7 +11,8 @@ spec:
   autotune_image: "quay.io/kruize/autotune_operator:0.12"
   autotune_ui_image: "quay.io/kruize/kruize-ui:0.1.0"
   optimizer_image: "quay.io/kruize/kruize-optimizer:0.0.2"
-  # For OpenShift, use: "openshift-tuning", Minikube/KIND, use: "monitoring"
+  # Must equal the namespace this CR is created in, which is the operator's own
+  # namespace: "openshift-tuning" on OpenShift, "monitoring" on Minikube/KIND.
   namespace: "openshift-tuning"
   
   # Optional: Resource configuration for Kruize components

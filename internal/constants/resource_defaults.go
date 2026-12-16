@@ -1,5 +1,10 @@
 package constants
 
+// OperandServiceAccount is the ServiceAccount the operand pods run as. It is
+// created, along with its cluster grants, as a static bundle object in
+// config/rbac-kruize/ - the operator never creates it.
+const OperandServiceAccount = "kruize-sa"
+
 // Default resource values for Kruize components
 
 // Database resource defaults for OpenShift

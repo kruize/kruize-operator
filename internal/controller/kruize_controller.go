@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -94,9 +95,10 @@ func (r *KruizeReconciler) event(obj runtime.Object, reason, message string) {
 //+kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list;watch;create
 // Cluster-scoped resources: delete required (cannot use OwnerReferences)
 //+kubebuilder:rbac:groups="",resources=persistentvolumes,verbs=get;list;watch;create;delete
-//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,verbs=get;list;watch;create;delete
-//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterrolebindings,verbs=get;list;watch;create;delete
 //+kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;create;list;watch;delete
+// NOTE: no clusterroles/clusterrolebindings verbs. The operand's RBAC ships as
+// static bundle objects (config/rbac-kruize/), so the controller must not be
+// able to mint or alter cluster-wide grants (CVE-2026-133354).
 // Read-only permissions
 //+kubebuilder:rbac:groups=inference.redhat.com,resources=instaslices,verbs=get;list;watch
 //+kubebuilder:rbac:groups=extensions,resources=ingresses,verbs=get;list;watch
@@ -487,6 +489,40 @@ func (r *KruizeReconciler) deployKruize(ctx context.Context, kruize *kruizev1alp
 	return nil
 }
 
+// checkOperandRBAC verifies that the static operand RBAC actually binds
+// kruize-sa *in this namespace*.
+//
+// The bundle bakes the ClusterRoleBinding subject namespace at build time
+// (config/default/kustomization.yaml), so installing the operator outside that
+// namespace leaves the operand without its cluster grants. Without this check
+// Kruize comes up and then silently fails to write recommendations; with it the
+// admin gets a named error on the CR. A failure to run the review itself is not
+// fatal - it only means we cannot tell, so deployment proceeds.
+func (r *KruizeReconciler) checkOperandRBAC(ctx context.Context, namespace string) error {
+	logger := log.FromContext(ctx)
+	sar := &authorizationv1.SubjectAccessReview{
+		Spec: authorizationv1.SubjectAccessReviewSpec{
+			User: fmt.Sprintf("system:serviceaccount:%s:%s", namespace, constants.OperandServiceAccount),
+			ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Group:    "autoscaling.k8s.io",
+				Resource: "verticalpodautoscalers",
+				Verb:     "create",
+			},
+		},
+	}
+	if err := r.Create(ctx, sar); err != nil {
+		logger.Error(err, "Could not verify operand RBAC, continuing", "serviceAccount", constants.OperandServiceAccount)
+		return nil
+	}
+	if !sar.Status.Allowed {
+		return fmt.Errorf("service account %q in namespace %q is missing its operand cluster grants "+
+			"(cannot create verticalpodautoscalers): the operand RBAC in this bundle is bound to a fixed "+
+			"namespace, so the operator must be installed in the namespace named by the "+
+			"operatorframework.io/suggested-namespace annotation", constants.OperandServiceAccount, namespace)
+	}
+	return nil
+}
+
 func (r *KruizeReconciler) deployKruizeComponents(ctx context.Context, namespace string, clusterType string, kruize *kruizev1alpha1.Kruize) error {
 
 	logger := log.FromContext(ctx)
@@ -499,6 +535,11 @@ func (r *KruizeReconciler) deployKruizeComponents(ctx context.Context, namespace
 		// TODO: Generate manifests to ensure they're valid
 		logger.Info("All manifests validated successfully in test mode")
 		return nil
+	}
+
+	if err := r.checkOperandRBAC(ctx, namespace); err != nil {
+		r.event(kruize, "OperandRBACMissing", err.Error())
+		return err
 	}
 
 	k8sObjectGenerator := utils.NewKruizeResourceGenerator(

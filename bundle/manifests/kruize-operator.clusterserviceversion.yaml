@@ -96,7 +96,7 @@ metadata:
     capabilities: Basic Install
     categories: Monitoring, Developer Tools
     containerImage: quay.io/kruize/kruize-operator:0.0.8
-    createdAt: "2026-12-16T06:15:42Z"
+    createdAt: "2026-12-16T13:27:09Z"
     description: Resource optimization tool for Kubernetes workloads
     operatorframework.io/suggested-namespace: openshift-tuning
     operators.operatorframework.io/builder: operator-sdk-v1.42.2
@@ -156,7 +156,10 @@ spec:
         - urn:alm:descriptor:com.tectonic.ui:select:openshift
         - urn:alm:descriptor:com.tectonic.ui:select:minikube
         - urn:alm:descriptor:com.tectonic.ui:select:kind
-      - description: Target namespace for Kruize deployment
+      - description: |-
+          Namespace Kruize is deployed into. It must equal the namespace of this
+          Kruize resource, which must in turn be the operator's own namespace:
+          Kruize is only ever deployed alongside the operator. Immutable.
         displayName: Namespace
         path: namespace
         x-descriptors:
@@ -429,17 +432,6 @@ spec:
           - networkpolicies
           verbs:
           - create
-          - get
-          - list
-          - watch
-        - apiGroups:
-          - rbac.authorization.k8s.io
-          resources:
-          - clusterrolebindings
-          - clusterroles
-          verbs:
-          - create
-          - delete
           - get
           - list
           - watch

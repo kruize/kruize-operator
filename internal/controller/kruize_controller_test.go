@@ -30,11 +30,14 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -2350,3 +2353,37 @@ func testFinalizerForClusterType(clusterType, name, namespace string, reconciler
 		return err != nil
 	}, timeout, interval).Should(BeTrue())
 }
+
+var _ = Describe("Operand RBAC preflight", func() {
+	// The bundle bakes the operand ClusterRoleBinding's subject namespace, so an
+	// install in any other namespace leaves kruize-sa without its grants. The
+	// preflight must turn that into a loud error instead of a silent half-install.
+	newReconciler := func(allowed bool, createErr error) *KruizeReconciler {
+		c := fake.NewClientBuilder().
+			WithInterceptorFuncs(interceptor.Funcs{
+				Create: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.CreateOption) error {
+					if createErr != nil {
+						return createErr
+					}
+					obj.(*authorizationv1.SubjectAccessReview).Status.Allowed = allowed
+					return nil
+				},
+			}).Build()
+		return &KruizeReconciler{Client: c}
+	}
+
+	It("passes when kruize-sa can write recommendations", func() {
+		Expect(newReconciler(true, nil).checkOperandRBAC(context.Background(), "openshift-tuning")).To(Succeed())
+	})
+
+	It("fails, naming the namespace, when the grants are bound elsewhere", func() {
+		err := newReconciler(false, nil).checkOperandRBAC(context.Background(), "other-ns")
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("other-ns"))
+		Expect(err.Error()).To(ContainSubstring(constants.OperandServiceAccount))
+	})
+
+	It("does not block deployment when the review itself cannot be run", func() {
+		Expect(newReconciler(false, stderrors.New("forbidden")).checkOperandRBAC(context.Background(), "any")).To(Succeed())
+	})
+})

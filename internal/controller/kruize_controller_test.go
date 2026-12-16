@@ -18,6 +18,8 @@ package controller
 
 import (
 	"context"
+	stderrors "errors"
+
 	"os"
 	"time"
 	"fmt"
@@ -31,6 +33,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/tools/record"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
@@ -169,6 +172,35 @@ func findTypedResource[T client.Object](resources []client.Object, name string, 
 	return zero
 }
 
+// expectNoResourcesOwnedBy asserts that the given Kruize CR produced no Deployments
+// or Services in the namespace. Namespaced resources the operator creates carry an
+// owner reference back to the CR, so matching on that is what distinguishes "this CR
+// deployed nothing" from "the namespace happens to be empty".
+func expectNoResourcesOwnedBy(ctx context.Context, owner *kruizev1alpha1.Kruize, namespace string) {
+	ownedBy := func(refs []metav1.OwnerReference) bool {
+		for _, ref := range refs {
+			if ref.UID == owner.GetUID() {
+				return true
+			}
+		}
+		return false
+	}
+
+	deployments := &appsv1.DeploymentList{}
+	Expect(k8sClient.List(ctx, deployments, client.InNamespace(namespace))).To(Succeed())
+	for _, item := range deployments.Items {
+		Expect(ownedBy(item.OwnerReferences)).To(BeFalse(),
+			"Deployment %q should not have been created by %q", item.Name, owner.GetName())
+	}
+
+	services := &corev1.ServiceList{}
+	Expect(k8sClient.List(ctx, services, client.InNamespace(namespace))).To(Succeed())
+	for _, item := range services.Items {
+		Expect(ownedBy(item.OwnerReferences)).To(BeFalse(),
+			"Service %q should not have been created by %q", item.Name, owner.GetName())
+	}
+}
+
 // findContainerByName is a helper function to find a specific container by name in a container list
 func findContainerByName(containers []corev1.Container, name string) *corev1.Container {
 	for i := range containers {
@@ -240,8 +272,9 @@ var _ = Describe("Kruize Controller", func() {
 
 		BeforeEach(func() {
 			reconciler = &KruizeReconciler{
-				Client: k8sClient,
-				Scheme: k8sClient.Scheme(),
+				Client:           k8sClient,
+				Scheme:           k8sClient.Scheme(),
+				OperandNamespace: "default",
 			}
 		})
 
@@ -266,7 +299,7 @@ var _ = Describe("Kruize Controller", func() {
 	})
 	Context("When reconciling different cluster types", func() {
 		DescribeTable("should handle supported cluster types",
-			func(clusterType, namespace, testName string) {
+			func(clusterType, testName string) {
 				kruize := &kruizev1alpha1.Kruize{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      testName,
@@ -274,7 +307,7 @@ var _ = Describe("Kruize Controller", func() {
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
-						Namespace:         namespace,
+						Namespace:         "default",
 						Autotune_image:    constants.GetDefaultAutotuneImage(),
 						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
@@ -286,8 +319,9 @@ var _ = Describe("Kruize Controller", func() {
 				}()
 
 				controllerReconciler := &KruizeReconciler{
-					Client: k8sClient,
-					Scheme: k8sClient.Scheme(),
+					Client:           k8sClient,
+					Scheme:           k8sClient.Scheme(),
+					OperandNamespace: "default",
 				}
 
 				_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
@@ -298,9 +332,9 @@ var _ = Describe("Kruize Controller", func() {
 				})
 				Expect(err).NotTo(HaveOccurred())
 			},
-			Entry("OpenShift cluster type", constants.ClusterTypeOpenShift, "openshift-tuning", "test-kruize-openshift"),
-			Entry("minikube cluster type", constants.ClusterTypeMinikube, "kruize", "test-kruize-minikube"),
-			Entry("kind cluster type", constants.ClusterTypeKind, "kruize", "test-kruize-kind"),
+			Entry("OpenShift cluster type", constants.ClusterTypeOpenShift, "test-kruize-openshift"),
+			Entry("minikube cluster type", constants.ClusterTypeMinikube, "test-kruize-minikube"),
+			Entry("kind cluster type", constants.ClusterTypeKind, "test-kruize-kind"),
 		)
 
 		DescribeTable("should reject invalid cluster types",
@@ -312,7 +346,7 @@ var _ = Describe("Kruize Controller", func() {
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
-						Namespace:         "test",
+						Namespace:         "default",
 						Autotune_image:    constants.GetDefaultAutotuneImage(),
 						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
@@ -324,8 +358,9 @@ var _ = Describe("Kruize Controller", func() {
 				}()
 
 				controllerReconciler := &KruizeReconciler{
-					Client: k8sClient,
-					Scheme: k8sClient.Scheme(),
+					Client:           k8sClient,
+					Scheme:           k8sClient.Scheme(),
+					OperandNamespace: "default",
 				}
 
 				_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
@@ -349,7 +384,7 @@ var _ = Describe("Kruize Controller", func() {
 		)
 
 		DescribeTable("should handle case-insensitive cluster types",
-			func(clusterType, namespace, testName string) {
+			func(clusterType, testName string) {
 				kruize := &kruizev1alpha1.Kruize{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      testName,
@@ -357,7 +392,7 @@ var _ = Describe("Kruize Controller", func() {
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
-						Namespace:         namespace,
+						Namespace:         "default",
 						Autotune_image:    constants.GetDefaultAutotuneImage(),
 						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
@@ -369,8 +404,9 @@ var _ = Describe("Kruize Controller", func() {
 				}()
 
 				controllerReconciler := &KruizeReconciler{
-					Client: k8sClient,
-					Scheme: k8sClient.Scheme(),
+					Client:           k8sClient,
+					Scheme:           k8sClient.Scheme(),
+					OperandNamespace: "default",
 				}
 
 				_, err := controllerReconciler.Reconcile(ctx, reconcile.Request{
@@ -381,15 +417,14 @@ var _ = Describe("Kruize Controller", func() {
 				})
 				Expect(err).NotTo(HaveOccurred())
 			},
-			Entry("OpenShift with capital O", "OpenShift", "openshift-tuning", "test-kruize-openshift-capital"),
-			Entry("MINIKUBE all caps", "MINIKUBE", "kruize", "test-kruize-minikube-caps"),
-			Entry("Kind with capital K", "Kind", "kruize", "test-kruize-kind-capital"),
-			Entry("MixedCase minikube", "MiniKube", "kruize", "test-kruize-minikube-mixed"),
+			Entry("OpenShift with capital O", "OpenShift", "test-kruize-openshift-capital"),
+			Entry("MINIKUBE all caps", "MINIKUBE", "test-kruize-minikube-caps"),
+			Entry("Kind with capital K", "Kind", "test-kruize-kind-capital"),
+			Entry("MixedCase minikube", "MiniKube", "test-kruize-minikube-mixed"),
 		)
 
 		DescribeTable("should not create resources for unsupported cluster types",
 			func(clusterType, testName string) {
-				testNamespace := "test-" + clusterType + "-namespace"
 				kruize := &kruizev1alpha1.Kruize{
 					ObjectMeta: metav1.ObjectMeta{
 						Name:      testName,
@@ -397,7 +432,7 @@ var _ = Describe("Kruize Controller", func() {
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
-						Namespace:         testNamespace,
+						Namespace:         "default",
 						Autotune_image:    constants.GetDefaultAutotuneImage(),
 						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
@@ -409,8 +444,9 @@ var _ = Describe("Kruize Controller", func() {
 				}()
 
 				controllerReconciler := &KruizeReconciler{
-					Client: k8sClient,
-					Scheme: k8sClient.Scheme(),
+					Client:           k8sClient,
+					Scheme:           k8sClient.Scheme(),
+					OperandNamespace: "default",
 				}
 
 				// Attempt reconciliation - should fail with validation error
@@ -426,37 +462,244 @@ var _ = Describe("Kruize Controller", func() {
 				Expect(err.Error()).To(ContainSubstring("unsupported cluster type"))
 				Expect(err.Error()).To(ContainSubstring(clusterType))
 
-				// Verify no namespace was created for Kruize components
-				namespaceList := &corev1.NamespaceList{}
-				err = k8sClient.List(ctx, namespaceList)
-				Expect(err).NotTo(HaveOccurred())
-
-				namespaceExists := false
-				for _, ns := range namespaceList.Items {
-					if ns.Name == testNamespace {
-						namespaceExists = true
-						break
-					}
-				}
-				Expect(namespaceExists).To(BeFalse(), "Namespace should not be created for invalid cluster type")
-
-				// Verify no deployments were created in the test namespace
-				deploymentList := &appsv1.DeploymentList{}
-				err = k8sClient.List(ctx, deploymentList, client.InNamespace(testNamespace))
-				if err == nil {
-					Expect(deploymentList.Items).To(BeEmpty(), "No deployments should be created for invalid cluster type")
-				}
-
-				// Verify no services were created in the test namespace
-				serviceList := &corev1.ServiceList{}
-				err = k8sClient.List(ctx, serviceList, client.InNamespace(testNamespace))
-				if err == nil {
-					Expect(serviceList.Items).To(BeEmpty(), "No services should be created for invalid cluster type")
-				}
+				// The CR targets "default", so that is where anything it created would
+				// land. Match on owner reference rather than namespace contents, so the
+				// assertion is about this CR and not about what other specs left behind.
+				expectNoResourcesOwnedBy(ctx, kruize, "default")
 			},
 			Entry("gke cluster type", "gke", "test-kruize-gke"),
 			Entry("eks cluster type", "eks", "test-kruize-eks"),
 		)
+	})
+
+	Context("Namespace gating", func() {
+		It("should ignore a CR outside the operator namespace and strip its finalizer", func() {
+			kruize := &kruizev1alpha1.Kruize{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "test-kruize-foreign-ns",
+					Namespace:  "default",
+					Finalizers: []string{kruizev1alpha1.KruizeFinalizer},
+				},
+				Spec: kruizev1alpha1.KruizeSpec{
+					Cluster_type: constants.ClusterTypeOpenShift,
+					Namespace:    "default",
+				},
+			}
+			Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
+			defer func() {
+				_ = k8sClient.Delete(ctx, kruize)
+			}()
+
+			// Operator lives elsewhere, so this CR is out of scope.
+			reconciler := &KruizeReconciler{
+				Client:           k8sClient,
+				Scheme:           k8sClient.Scheme(),
+				OperandNamespace: "openshift-tuning",
+			}
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			By("verifying the finalizer was stripped so the CR stays deletable")
+			fetched := &kruizev1alpha1.Kruize{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace}, fetched)).To(Succeed())
+			Expect(fetched.GetFinalizers()).NotTo(ContainElement(kruizev1alpha1.KruizeFinalizer))
+		})
+
+		It("should record an event on a CR it ignores", func() {
+			// A user who creates a CR in the wrong namespace never reads the operator
+			// log, so the reason has to land on the CR itself.
+			kruize := &kruizev1alpha1.Kruize{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-kruize-ignored-event",
+					Namespace: "default",
+				},
+				Spec: kruizev1alpha1.KruizeSpec{
+					Cluster_type: constants.ClusterTypeOpenShift,
+					Namespace:    "default",
+				},
+			}
+			Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
+			defer func() {
+				_ = k8sClient.Delete(ctx, kruize)
+			}()
+
+			recorder := record.NewFakeRecorder(10)
+			reconciler := &KruizeReconciler{
+				Client:           k8sClient,
+				Scheme:           k8sClient.Scheme(),
+				OperandNamespace: "openshift-tuning",
+				Recorder:         recorder,
+			}
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			Eventually(recorder.Events).Should(Receive(And(
+				ContainSubstring("Ignored"),
+				ContainSubstring("openshift-tuning"),
+			)))
+		})
+
+		It("should ignore every CR when OperandNamespace is unset", func() {
+			// Fail closed: an operator that could not determine its own namespace must
+			// act on nothing, rather than treating "" as a wildcard.
+			kruize := &kruizev1alpha1.Kruize{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "test-kruize-unset-operand-ns",
+					Namespace:  "default",
+					Finalizers: []string{kruizev1alpha1.KruizeFinalizer},
+				},
+				Spec: kruizev1alpha1.KruizeSpec{
+					Cluster_type: constants.ClusterTypeOpenShift,
+					Namespace:    "default",
+				},
+			}
+			Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
+			defer func() {
+				_ = k8sClient.Delete(ctx, kruize)
+			}()
+
+			reconciler := &KruizeReconciler{
+				Client:           k8sClient,
+				Scheme:           k8sClient.Scheme(),
+				OperandNamespace: "",
+			}
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			By("verifying nothing was deployed and the CR stays deletable")
+			expectNoResourcesOwnedBy(ctx, kruize, "default")
+			fetched := &kruizev1alpha1.Kruize{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace}, fetched)).To(Succeed())
+			Expect(fetched.GetFinalizers()).NotTo(ContainElement(kruizev1alpha1.KruizeFinalizer))
+		})
+
+		It("should terminally reject a live CR whose spec.namespace does not match", func() {
+			// The deletion case is covered below; this is the live path, which must
+			// never reach deployKruize.
+			kruize := &kruizev1alpha1.Kruize{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "test-kruize-live-ns-mismatch",
+					Namespace:  "default",
+					Finalizers: []string{kruizev1alpha1.KruizeFinalizer},
+				},
+				Spec: kruizev1alpha1.KruizeSpec{
+					Cluster_type: constants.ClusterTypeOpenShift,
+					Namespace:    "some-other-namespace",
+				},
+			}
+			Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
+			defer func() {
+				_ = k8sClient.Delete(ctx, kruize)
+			}()
+
+			reconciler := &KruizeReconciler{
+				Client:           k8sClient,
+				Scheme:           k8sClient.Scheme(),
+				OperandNamespace: "default",
+			}
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
+			})
+
+			By("verifying the error is terminal, so the CR is not requeued forever")
+			Expect(err).To(HaveOccurred())
+			Expect(stderrors.Is(err, reconcile.TerminalError(nil))).To(BeTrue(),
+				"expected a TerminalError, got %v", err)
+			Expect(err.Error()).To(ContainSubstring("must match the namespace of the Kruize resource"))
+
+			By("verifying it never got as far as deploying anything")
+			expectNoResourcesOwnedBy(ctx, kruize, "default")
+
+			By("verifying the finalizer was stripped so the CR stays deletable")
+			fetched := &kruizev1alpha1.Kruize{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace}, fetched)).To(Succeed())
+			Expect(fetched.GetFinalizers()).NotTo(ContainElement(kruizev1alpha1.KruizeFinalizer))
+		})
+
+		It("should not run cleanup when deleting a CR that targets another namespace", func() {
+			// Fixed-name cluster-scoped resources are shared by every Kruize install, so a
+			// CR that was never deployed must not be allowed to delete them on its way out.
+			generator := utils.NewKruizeResourceGenerator("some-other-namespace", "", "", "",
+				constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			shared := generator.ClusterScopedResources()[0]
+			Expect(k8sClient.Create(ctx, shared)).To(Succeed())
+			defer func() {
+				_ = k8sClient.Delete(ctx, shared)
+			}()
+
+			kruize := &kruizev1alpha1.Kruize{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       "test-kruize-stale-cross-ns",
+					Namespace:  "default",
+					Finalizers: []string{kruizev1alpha1.KruizeFinalizer},
+				},
+				Spec: kruizev1alpha1.KruizeSpec{
+					Cluster_type: constants.ClusterTypeOpenShift,
+					Namespace:    "some-other-namespace",
+				},
+			}
+			Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, kruize)).To(Succeed())
+
+			reconciler := &KruizeReconciler{
+				Client:           k8sClient,
+				Scheme:           k8sClient.Scheme(),
+				OperandNamespace: "default",
+			}
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			By("verifying the CR was released")
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
+				&kruizev1alpha1.Kruize{})).To(MatchError(ContainSubstring("not found")))
+
+			By("verifying the shared cluster-scoped resource survived")
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: shared.GetName()},
+				shared.DeepCopyObject().(client.Object))).To(Succeed())
+		})
+
+		It("should reject spec.namespace pointing at another namespace without requeuing", func() {
+			kruize := &kruizev1alpha1.Kruize{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "test-kruize-foreign-spec-ns",
+					Namespace: "default",
+				},
+				Spec: kruizev1alpha1.KruizeSpec{
+					Cluster_type: constants.ClusterTypeOpenShift,
+					Namespace:    "some-other-namespace",
+				},
+			}
+			Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
+			defer func() {
+				_ = k8sClient.Delete(ctx, kruize)
+			}()
+
+			reconciler := &KruizeReconciler{
+				Client:           k8sClient,
+				Scheme:           k8sClient.Scheme(),
+				OperandNamespace: "default",
+			}
+
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("must match the namespace of the Kruize resource"))
+			Expect(stderrors.Is(err, reconcile.TerminalError(nil))).To(BeTrue(), "error should be terminal so it is not requeued")
+		})
 	})
 
 	Context("Resource generation", func() {
@@ -1540,8 +1783,9 @@ var _ = Describe("Kruize Controller", func() {
  		kruizeName = "test-kruize-finalizer"
  		kruizeNamespace = "default"
  		reconciler = &KruizeReconciler{
- 			Client: k8sClient,
- 			Scheme: k8sClient.Scheme(),
+ 			Client:           k8sClient,
+ 			Scheme:           k8sClient.Scheme(),
+ 			OperandNamespace: kruizeNamespace,
  		}
  		timeout = time.Second * 10
  		interval = time.Millisecond * 250

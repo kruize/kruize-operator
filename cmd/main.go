@@ -138,6 +138,7 @@ func main() {
 		Client:           mgr.GetClient(),
 		Scheme:           mgr.GetScheme(),
 		OperandNamespace: operandNamespace,
+		Recorder:         mgr.GetEventRecorderFor("kruize-controller"),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Kruize")
 		os.Exit(1)

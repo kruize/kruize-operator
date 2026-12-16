@@ -78,6 +78,12 @@ The operator uses Kustomize overlays to manage platform-specific configurations:
 - **OpenShift** (default): Deploys to `openshift-tuning` namespace
 - **Local (Minikube/KIND)**: Deploys to `monitoring` namespace
 
+> **Important**: Kruize is deployed only into the operator's own namespace. A Kruize
+> resource must be created in that namespace, and its `spec.namespace` must match.
+> A resource created anywhere else is ignored, and one whose `spec.namespace` differs
+> from its own namespace is rejected with a terminal error. See
+> [Namespace requirement](#namespace-requirement).
+
 **Quick Start:**
 
 1. Build and push your image:
@@ -114,6 +120,45 @@ The operator uses Kustomize overlays to manage platform-specific configurations:
    >**NOTE**: Before applying for Minikube/KIND, update [`config/samples/v1alpha1_kruize.yaml`](config/samples/v1alpha1_kruize.yaml):
    >- Set `cluster_type: "minikube"` or `cluster_type: "kind"`
    >- Set `namespace: "monitoring"` (instead of `"openshift-tuning"`)
+
+#### Namespace requirement
+
+The operator manages Kruize only in the namespace it runs in, taken from the
+`POD_NAMESPACE` environment variable (injected via the downward API). This keeps a
+Kruize resource created by a namespace-scoped user from driving the operator.
+
+Two rules follow, and both are enforced:
+
+| Situation | Result |
+|-----------|--------|
+| Resource created in the operator's namespace with `spec.namespace` set to that same namespace | Deployed normally |
+| Resource created in any other namespace | Ignored; an `Ignored` event is recorded on it |
+| `spec.namespace` differs from the resource's own namespace | Rejected with a terminal error; an `InvalidNamespace` event is recorded |
+
+So `spec.namespace` is no longer a free choice of where to put Kruize — it must
+repeat the namespace the resource already lives in. If nothing happens after you
+create a resource, check it for events:
+
+```sh
+kubectl describe kruize <name> -n <namespace>
+```
+
+#### Upgrade note
+
+If an earlier release deployed Kruize from a resource whose namespace (or
+`spec.namespace`) was not the operator's, that resource is no longer reconciled.
+Delete it — its Deployments, Services and PVC are removed with it, via owner
+references — but note that the cluster-scoped objects it created are **not**
+removed automatically:
+
+- ClusterRoles `kruize-recommendation-updater`, `kruize-edit-ko`, `instaslices-access`
+- ClusterRoleBindings `kruize-recommendation-updater-crb`, `kruize-edit-ko-binding`,
+  `instaslices-access-binding`, `kruize-monitoring-view`, `autotune-scc-crb`
+- The `manual` StorageClass and the Kruize DB PersistentVolume
+
+These are left alone on purpose: they have fixed names shared with a valid install,
+so deleting them automatically would break the Kruize you are still running. Remove
+them by hand only if you are not running Kruize anywhere on the cluster.
 
 **For detailed deployment options, overlay configurations, and advanced usage**, see [config/overlays/README.md](config/overlays/README.md).
 

@@ -35,6 +35,7 @@ import (
 	DirRuntime "runtime"
 
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/tools/record"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
@@ -56,6 +57,17 @@ type KruizeReconciler struct {
 	// It is the operator's own namespace (POD_NAMESPACE). Empty means nothing is
 	// reconciled, so an unset value fails closed.
 	OperandNamespace string
+	// Recorder surfaces why a CR is being ignored on the CR itself, since a user
+	// who creates one in the wrong namespace never sees the operator's log.
+	// Optional: nil in unit tests.
+	Recorder record.EventRecorder
+}
+
+// event records an event on the CR when a recorder is configured.
+func (r *KruizeReconciler) event(obj runtime.Object, reason, message string) {
+	if r.Recorder != nil {
+		r.Recorder.Event(obj, corev1.EventTypeWarning, reason, message)
+	}
 }
 
 //+kubebuilder:rbac:groups=kruize.io,resources=kruizes,verbs=get;list;watch;update;patch
@@ -136,6 +148,9 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	if req.Namespace != r.OperandNamespace {
 		logger.Info("Ignoring Kruize outside the operator namespace",
 			"operandNamespace", r.OperandNamespace)
+		r.event(kruize, "Ignored", fmt.Sprintf(
+			"Not reconciled: this operator manages Kruize only in namespace %q. Create the Kruize resource there instead.",
+			r.OperandNamespace))
 		return ctrl.Result{}, common.RemoveFinalizer(ctx, r.Client, kruize, kruizev1alpha1.KruizeFinalizer)
 	}
 
@@ -151,6 +166,7 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		err := fmt.Errorf("spec.namespace %q must match the namespace of the Kruize resource (%q)",
 			kruize.Spec.Namespace, req.Namespace)
 		logger.Error(err, "Invalid target namespace specified")
+		r.event(kruize, "InvalidNamespace", err.Error())
 		return ctrl.Result{}, reconcile.TerminalError(err)
 	}
 
@@ -612,4 +628,3 @@ func RootDir() string {
 	d := path.Join(path.Dir(b))
 	return filepath.Dir(d)
 }
-

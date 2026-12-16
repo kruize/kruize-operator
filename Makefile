@@ -142,10 +142,14 @@ build: manifests generate fmt vet ## Build manager binary.
 # downward API (config/manager/manager.yaml). For `make run` it follows the same
 # convention as the deploy overlays: openshift-tuning for OpenShift, monitoring for
 # Minikube/KIND (make run OVERLAY=local). Override directly with POD_NAMESPACE=<ns>.
+#
+# Note: this covers the two deploy overlays only. Applying config/default directly
+# (rather than config/overlays/*) installs into the namespace set there, so pass
+# POD_NAMESPACE=<that namespace> by hand or the operator will ignore every CR.
 POD_NAMESPACE ?= $(if $(filter local,$(OVERLAY)),monitoring,openshift-tuning)
 
 .PHONY: run
-run: manifests generate fmt vet ## Run a controller from your host. Use OVERLAY=local (monitoring) or POD_NAMESPACE=<ns>.
+run: manifests generate fmt vet ## Run a controller from your host. OVERLAY=local uses monitoring; otherwise openshift-tuning. Set POD_NAMESPACE=<ns> for any other namespace (e.g. config/default).
 	POD_NAMESPACE=$(POD_NAMESPACE) go run ./cmd/main.go
 
 # If you wish to build the manager image targeting other platforms you can use the --platform flag.

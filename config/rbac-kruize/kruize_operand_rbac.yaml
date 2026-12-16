@@ -1,0 +1,187 @@
+# Static RBAC for the Kruize operand (kruize-sa).
+#
+# These objects used to be generated at runtime by the operator and created via
+# the controller's own ClusterRole/ClusterRoleBinding create permissions. That
+# made the operator a privilege-granting machine: anyone able to drive a Kruize
+# CR could cause cluster-scoped RBAC to be minted (CVE-2026-133354). Shipping
+# them as plain bundle objects means the grants are fixed at install time by a
+# cluster-admin, and the operator needs no RBAC-minting verbs at all.
+#
+# The namespace below is a placeholder: kustomize's namespace transformer
+# rewrites it (and the ServiceAccount subject namespaces) to the overlay's
+# namespace -- openshift-tuning for config/overlays/openshift, monitoring for
+# config/overlays/local. Kruize only runs in the operator's own namespace, so
+# that single value is correct for every binding here.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kruize-sa
+  namespace: system
+  labels:
+    app.kubernetes.io/name: kruize-operator
+    app.kubernetes.io/component: operand
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kruize-recommendation-updater
+  labels:
+    app.kubernetes.io/name: kruize-operator
+    app.kubernetes.io/component: operand
+rules:
+  # Workload discovery. Read-only: Kruize observes workloads, it never creates them.
+  - apiGroups: [""]
+    resources: ["pods", "nodes", "namespaces", "services", "endpoints"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets", "statefulsets", "daemonsets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["extensions", "networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    verbs: ["get", "list", "watch"]
+  # Metrics sources.
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["prometheuses", "alertmanagers", "servicemonitors"]
+    verbs: ["get", "list", "watch"]
+  # Querying Prometheus goes through the API proxy subresource; POSTed queries
+  # need create/update even though nothing is mutated.
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["prometheuses/api"]
+    verbs: ["get", "create", "update"]
+  - nonResourceURLs:
+      - "/metrics"
+      - "/api/v1/label/*"
+      - "/api/v1/query*"
+      - "/api/v1/series*"
+      - "/api/v1/targets*"
+    verbs: ["get"]
+  # Writing recommendations. This is the operand's one legitimate write path.
+  # VPAs are namespaced with admin-chosen names, so there is nothing to scope
+  # by resourceNames; cluster-wide is as tight as the function allows.
+  - apiGroups: ["autoscaling.k8s.io"]
+    resources:
+      - "verticalpodautoscalers"
+      - "verticalpodautoscalers/status"
+      - "verticalpodautoscalercheckpoints"
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kruize-recommendation-updater-crb
+  labels:
+    app.kubernetes.io/name: kruize-operator
+    app.kubernetes.io/component: operand
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kruize-recommendation-updater
+subjects:
+  - kind: ServiceAccount
+    name: kruize-sa
+    namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kruize-edit-ko
+  labels:
+    app.kubernetes.io/name: kruize-operator
+    app.kubernetes.io/component: operand
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kruize-edit-ko-binding
+  labels:
+    app.kubernetes.io/name: kruize-operator
+    app.kubernetes.io/component: operand
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kruize-edit-ko
+subjects:
+  - kind: ServiceAccount
+    name: kruize-sa
+    namespace: system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: instaslices-access
+  labels:
+    app.kubernetes.io/name: kruize-operator
+    app.kubernetes.io/component: operand
+rules:
+  - apiGroups: ["inference.redhat.com"]
+    resources: ["instaslices"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: instaslices-access-binding
+  labels:
+    app.kubernetes.io/name: kruize-operator
+    app.kubernetes.io/component: operand
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: instaslices-access
+subjects:
+  - kind: ServiceAccount
+    name: kruize-sa
+    namespace: system
+---
+# OpenShift-only roleRefs. On plain Kubernetes these ClusterRoles do not exist;
+# a ClusterRoleBinding with a dangling roleRef is accepted by the API server and
+# simply grants nothing, so the same manifest works on kind/minikube.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kruize-monitoring-view
+  labels:
+    app.kubernetes.io/name: kruize-operator
+    app.kubernetes.io/component: operand
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-monitoring-view
+subjects:
+  - kind: ServiceAccount
+    name: kruize-sa
+    namespace: system
+---
+# TODO(CVE follow-up, review doc E3): the Kruize images have not yet been
+# verified to run under restricted-v2. Until they are, the operand keeps anyuid.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: autotune-scc-crb
+  labels:
+    app.kubernetes.io/name: kruize-operator
+    app.kubernetes.io/component: operand
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:anyuid
+subjects:
+  - kind: ServiceAccount
+    name: kruize-sa
+    namespace: system

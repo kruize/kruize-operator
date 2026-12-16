@@ -855,47 +855,56 @@ var _ = Describe("Kruize Controller", func() {
 	})
 
 	Context("RBAC and ConfigMap manifest generation", func() {
-		It("should generate RBAC manifests correctly for OpenShift", func() {
+		// CVE-2026-133354: reconciling a Kruize CR must never produce cluster-scoped
+		// RBAC. The operand's ServiceAccount, ClusterRoles and ClusterRoleBindings
+		// are static bundle objects (config/rbac-kruize/) installed by a
+		// cluster-admin, so the operator needs no RBAC-minting permissions.
+		assertNoRBACGenerated := func(clusterResources []client.Object) {
+			for _, resource := range clusterResources {
+				kind := resource.GetObjectKind().GroupVersionKind().Kind
+				Expect(kind).NotTo(Or(
+					Equal("ClusterRole"),
+					Equal("ClusterRoleBinding"),
+					Equal("Role"),
+					Equal("RoleBinding"),
+					Equal("ServiceAccount"),
+				), "generated a %q (%q) at runtime; operand RBAC must stay static", kind, resource.GetName())
+			}
+		}
+
+		It("should not generate any RBAC for OpenShift", func() {
 			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
-			clusterResources := generator.ClusterScopedResources()
-
-			// Check that RBAC resources are present
-			var hasClusterRole, hasClusterRoleBinding bool
-			for _, resource := range clusterResources {
-				kind := resource.GetObjectKind().GroupVersionKind().Kind
-				if kind == "ClusterRole" {
-					hasClusterRole = true
-				}
-				if kind == "ClusterRoleBinding" {
-					hasClusterRoleBinding = true
-				}
-			}
-
-			Expect(hasClusterRole).To(BeTrue(), "ClusterRole should be generated")
-			Expect(hasClusterRoleBinding).To(BeTrue(), "ClusterRoleBinding should be generated")
+			assertNoRBACGenerated(generator.ClusterScopedResources())
 		})
 
-		It("should generate RBAC manifests correctly for Kubernetes", func() {
-
+		It("should not generate any RBAC for Kubernetes", func() {
 			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
-			clusterResources := generator.KubernetesClusterScopedResources()
+			assertNoRBACGenerated(generator.KubernetesClusterScopedResources())
+		})
 
-			// Check that RBAC resources are present
-			var hasClusterRole, hasClusterRoleBinding bool
-			for _, resource := range clusterResources {
-				kind := resource.GetObjectKind().GroupVersionKind().Kind
-				if kind == "ClusterRole" {
-					hasClusterRole = true
+		It("should run the operand workloads as kruize-sa on both paths", func() {
+			// The static ClusterRoleBindings target kruize-sa. If a deployment
+			// silently falls back to the namespace's default SA it gets none of
+			// those grants -- and the default SA must not be granted them.
+			for _, clusterType := range []string{constants.ClusterTypeOpenShift, constants.ClusterTypeMinikube} {
+				generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+
+				var resources []client.Object
+				if clusterType == constants.ClusterTypeOpenShift {
+					resources = generator.CoreNamespacedResources()
+				} else {
+					resources = generator.CoreKubernetesNamespacedResources()
 				}
-				if kind == "ClusterRoleBinding" {
-					hasClusterRoleBinding = true
+
+				for _, name := range []string{"kruize", "kruize-db-deployment"} {
+					deployment := findTypedResource[*appsv1.Deployment](resources, name, "", "")
+					Expect(deployment).NotTo(BeNil(), "%s deployment missing for %s", name, clusterType)
+					Expect(deployment.Spec.Template.Spec.ServiceAccountName).To(Equal("kruize-sa"),
+						"%s on %s must run as kruize-sa", name, clusterType)
 				}
 			}
-
-			Expect(hasClusterRole).To(BeTrue(), "ClusterRole should be generated")
-			Expect(hasClusterRoleBinding).To(BeTrue(), "ClusterRoleBinding should be generated")
 		})
 
 		It("should generate ConfigMap correctly for OpenShift", func() {

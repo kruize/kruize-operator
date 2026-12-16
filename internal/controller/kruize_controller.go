@@ -515,14 +515,11 @@ func (r *KruizeReconciler) deployKruizeComponents(ctx context.Context, namespace
 	var clusterScopedObjects []client.Object
 	var configmap client.Object
 
+	// Note: kruize-sa and the operand's ClusterRoles/ClusterRoleBindings are no
+	// longer created here. They ship as static bundle objects
+	// (config/rbac-kruize/) so that reconciling a CR cannot mint cluster RBAC.
 	if clusterType == constants.ClusterTypeOpenShift {
 		// OpenShift-specific resources
-		kruizeServiceAccount := k8sObjectGenerator.KruizeServiceAccount()
-		if err := r.reconcileClusterResource(ctx, kruizeServiceAccount); err != nil {
-			logger.Error(err, "Failed to reconcile kruize service account")
-			return err
-		}
-
 		clusterScopedObjects = k8sObjectGenerator.ClusterScopedResources()
 		configmap = k8sObjectGenerator.KruizeConfigMap()
 	} else {

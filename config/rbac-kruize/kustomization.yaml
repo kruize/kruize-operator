@@ -1,0 +1,8 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Deliberately kept out of config/rbac: that kustomization applies
+# namePrefix: kruize-operator-, and these names are referenced verbatim by the
+# operand's pod spec (serviceAccountName: kruize-sa) and by Kruize itself.
+resources:
+- kruize_operand_rbac.yaml

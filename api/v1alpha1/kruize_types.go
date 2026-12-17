@@ -32,17 +32,22 @@ type KruizeSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Cluster Type",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:select:openshift","urn:alm:descriptor:com.tectonic.ui:select:minikube","urn:alm:descriptor:com.tectonic.ui:select:kind"}
 	Cluster_type string `json:"cluster_type"`
 
-	// Container image for Kruize Autotune
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Autotune Image",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
-	Autotune_image string `json:"autotune_image"`
+	// Deprecated: ignored. The operator pins the Autotune image; a cluster-admin
+	// changes it with DEFAULT_AUTOTUNE_IMAGE on the manager deployment. Letting a
+	// CR name the image would let its author choose what runs under kruize-sa.
+	// +optional
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Autotune Image (ignored)",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	Autotune_image    string `json:"autotune_image,omitempty"`
 
-	// Container image for Kruize UI
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Autotune UI Image",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
-	Autotune_ui_image string `json:"autotune_ui_image"`
+	// Deprecated: ignored. See Autotune_image; override with DEFAULT_AUTOTUNE_UI_IMAGE.
+	// +optional
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Autotune UI Image (ignored)",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	Autotune_ui_image string `json:"autotune_ui_image,omitempty"`
 
-	// Container image for Kruize Optimizer
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Optimizer Image",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
-	Optimizer_image string `json:"optimizer_image,omitempty"`
+	// Deprecated: ignored. See Autotune_image; override with DEFAULT_OPTIMIZER_IMAGE.
+	// +optional
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Optimizer Image (ignored)",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
+	Optimizer_image   string `json:"optimizer_image,omitempty"`
 
 	// Namespace Kruize is deployed into. It must equal the namespace of this
 	// Kruize resource, which must in turn be the operator's own namespace:

@@ -279,9 +279,6 @@ func (r *KruizeReconciler) finalizeKruize(ctx context.Context, kruize *kruizev1a
 	// Create a generator to get the resource names
 	k8sObjectGenerator := utils.NewKruizeResourceGenerator(
 		kruize.Spec.Namespace,
-		kruize.Spec.Autotune_image,
-		kruize.Spec.Autotune_ui_image,
-		kruize.Spec.Optimizer_image,
 		clusterType,
 		&kruize.Spec,
 		ctx,
@@ -500,9 +497,19 @@ func (r *KruizeReconciler) deployKruize(ctx context.Context, kruize *kruizev1alp
 	logger.Info("Deploying Kruize",
 		"cluster_type", kruize.Spec.Cluster_type,
 		"namespace", kruize.Spec.Namespace,
-		"autotune_image", kruize.Spec.Autotune_image,
-		"autotune_ui_image", kruize.Spec.Autotune_ui_image,
-		"optimizer_image", kruize.Spec.Optimizer_image)
+		"autotune_image", constants.GetDefaultAutotuneImage(),
+		"autotune_ui_image", constants.GetDefaultUIImage(),
+		"optimizer_image", constants.GetDefaultOptimizerImage())
+
+	// The image fields are deprecated and ignored. Say so out loud, or an admin
+	// who set one spends an afternoon wondering why the pod runs something else.
+	if kruize.Spec.Autotune_image != "" || kruize.Spec.Autotune_ui_image != "" || kruize.Spec.Optimizer_image != "" {
+		msg := "spec.autotune_image, spec.autotune_ui_image and spec.optimizer_image are ignored; " +
+			"operand images are set by the operator (DEFAULT_AUTOTUNE_IMAGE, DEFAULT_AUTOTUNE_UI_IMAGE, " +
+			"DEFAULT_OPTIMIZER_IMAGE on the manager deployment)"
+		logger.Info("Ignoring images named in the CR", "detail", msg)
+		r.event(kruize, "ImagesIgnored", msg)
+	}
 
 	// Normalize and validate cluster type (case-insensitive)
 	cluster_type := kruize.Spec.Cluster_type
@@ -624,9 +631,6 @@ func (r *KruizeReconciler) deployKruizeComponents(ctx context.Context, namespace
 
 	k8sObjectGenerator := utils.NewKruizeResourceGenerator(
 		namespace,
-		kruize.Spec.Autotune_image,
-		kruize.Spec.Autotune_ui_image,
-		kruize.Spec.Optimizer_image,
 		clusterType,
 		&kruize.Spec,
 		ctx,

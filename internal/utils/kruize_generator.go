@@ -39,21 +39,17 @@ type KruizeResourceGenerator struct {
 }
 
 // NewKruizeResourceGenerator creates a new generator for Kruize resources.
-func NewKruizeResourceGenerator(namespace string, autotuneImage string, autotuneUIImage string, optimizerImage string, clusterType string, kruizeSpec *kruizev1alpha1.KruizeSpec, ctx context.Context) *KruizeResourceGenerator {
-	// If no image is provided from the CR, use a sensible default.
-	// The default can be configured via environment variables:
-	// - DEFAULT_AUTOTUNE_IMAGE: Override the default Autotune image
-	// - DEFAULT_AUTOTUNE_UI_IMAGE: Override the default Autotune UI image
-	// - DEFAULT_OPTIMIZER_IMAGE: Override the default Optimizer image
-	if autotuneImage == "" {
-		autotuneImage = constants.GetDefaultAutotuneImage()
-	}
-	if autotuneUIImage == "" {
-		autotuneUIImage = constants.GetDefaultUIImage()
-	}
-	if optimizerImage == "" {
-		optimizerImage = constants.GetDefaultOptimizerImage()
-	}
+func NewKruizeResourceGenerator(namespace string, clusterType string, kruizeSpec *kruizev1alpha1.KruizeSpec, ctx context.Context) *KruizeResourceGenerator {
+	// Images are chosen by the operator, never by the CR. A CR author who could
+	// pick the image would decide what runs under kruize-sa and its cluster
+	// grants, which is the escalation the static-RBAC work closed off. Only a
+	// cluster-admin can change them, via the DEFAULT_AUTOTUNE_IMAGE,
+	// DEFAULT_AUTOTUNE_UI_IMAGE and DEFAULT_OPTIMIZER_IMAGE environment
+	// variables on the manager (config/manager/manager.yaml).
+	autotuneImage := constants.GetDefaultAutotuneImage()
+	autotuneUIImage := constants.GetDefaultUIImage()
+	optimizerImage := constants.GetDefaultOptimizerImage()
+
 	if clusterType == "" {
 		clusterType = constants.ClusterTypeOpenShift // Default to openshift for backward compatibility
 	}

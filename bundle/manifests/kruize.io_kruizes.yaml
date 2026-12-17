@@ -43,10 +43,14 @@ spec:
             description: KruizeSpec defines the desired state of Kruize
             properties:
               autotune_image:
-                description: Container image for Kruize Autotune
+                description: |-
+                  Deprecated: ignored. The operator pins the Autotune image; a cluster-admin
+                  changes it with DEFAULT_AUTOTUNE_IMAGE on the manager deployment. Letting a
+                  CR name the image would let its author choose what runs under kruize-sa.
                 type: string
               autotune_ui_image:
-                description: Container image for Kruize UI
+                description: 'Deprecated: ignored. See Autotune_image; override with
+                  DEFAULT_AUTOTUNE_UI_IMAGE.'
                 type: string
               cluster_type:
                 description: Type of Kubernetes cluster (openshift, minikube, or kind)
@@ -158,7 +162,8 @@ spec:
                 - message: namespace is immutable
                   rule: self == oldSelf
               optimizer_image:
-                description: Container image for Kruize Optimizer
+                description: 'Deprecated: ignored. See Autotune_image; override with
+                  DEFAULT_OPTIMIZER_IMAGE.'
                 type: string
               persistentVolume:
                 description: Persistent Volume configuration
@@ -245,8 +250,6 @@ spec:
                     type: string
                 type: object
             required:
-            - autotune_image
-            - autotune_ui_image
             - cluster_type
             - namespace
             type: object

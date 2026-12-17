@@ -206,6 +206,34 @@ func expectNoResourcesOwnedBy(ctx context.Context, owner *kruizev1alpha1.Kruize,
 }
 
 // findContainerByName is a helper function to find a specific container by name in a container list
+// expectOperandImageDefaults asserts that every operand container carrying a
+// configurable image runs the operator's choice, whatever the CR asked for.
+func expectOperandImageDefaults(resources []client.Object) {
+	want := map[string]string{
+		"kruize":                    constants.GetDefaultAutotuneImage(),
+		"kruize-ui-nginx-container": constants.GetDefaultUIImage(),
+		"kruize-optimizer":          constants.GetDefaultOptimizerImage(),
+	}
+	checked := 0
+	for _, obj := range resources {
+		deployment, ok := obj.(*appsv1.Deployment)
+		if !ok {
+			continue
+		}
+		for _, c := range deployment.Spec.Template.Spec.Containers {
+			image, tracked := want[c.Name]
+			if !tracked {
+				continue
+			}
+			ExpectWithOffset(1, c.Image).To(Equal(image),
+				"container %s in %s must run the operator's image", c.Name, deployment.Name)
+			checked++
+		}
+	}
+	ExpectWithOffset(1, checked).To(BeNumerically(">=", 2),
+		"expected to find the operand containers to check")
+}
+
 func findContainerByName(containers []corev1.Container, name string) *corev1.Container {
 	for i := range containers {
 		if containers[i].Name == name {
@@ -758,6 +786,11 @@ var _ = Describe("Kruize Controller", func() {
 			Expect(generator.Autotune_image).To(Equal(constants.GetDefaultAutotuneImage()))
 			Expect(generator.Autotune_ui_image).To(Equal(constants.GetDefaultUIImage()))
 			Expect(generator.Optimizer_image).To(Equal(constants.GetDefaultOptimizerImage()))
+
+			// The generator fields are not what runs: check the pod specs too, so a
+			// builder reading the spec directly cannot slip a CR image through.
+			resources := append(generator.CoreNamespacedResources(), generator.OptimizerNamespacedResources()...)
+			expectOperandImageDefaults(resources)
 		})
 
 		It("should apply custom ResourceConfig to Kruize and Database deployments", func() {
@@ -1635,6 +1668,11 @@ var _ = Describe("Kruize Controller", func() {
     		Expect(generator.Autotune_image).To(Equal(constants.GetDefaultAutotuneImage()))
     		Expect(generator.Autotune_ui_image).To(Equal(constants.GetDefaultUIImage()))
     		Expect(generator.Optimizer_image).To(Equal(constants.GetDefaultOptimizerImage()))
+
+    		By("verifying the generated pod specs use them")
+    		resources := append(generator.CoreKubernetesNamespacedResources(),
+    			generator.OptimizerKubernetesNamespacedResources()...)
+    		expectOperandImageDefaults(resources)
     	})
     })
 

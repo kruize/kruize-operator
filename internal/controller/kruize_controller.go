@@ -24,6 +24,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -66,6 +67,9 @@ type KruizeReconciler struct {
 	// who creates one in the wrong namespace never sees the operator's log.
 	// Optional: nil in unit tests.
 	Recorder record.EventRecorder
+	// imagesWarned is UID -> generation already warned about, so the
+	// ImagesIgnored event is not re-emitted on every reconcile.
+	imagesWarned sync.Map
 }
 
 // event records an event on the CR when a recorder is configured.
@@ -508,7 +512,12 @@ func (r *KruizeReconciler) deployKruize(ctx context.Context, kruize *kruizev1alp
 			"operand images are set by the operator (DEFAULT_AUTOTUNE_IMAGE, DEFAULT_AUTOTUNE_UI_IMAGE, " +
 			"DEFAULT_OPTIMIZER_IMAGE on the manager deployment)"
 		logger.Info("Ignoring images named in the CR", "detail", msg)
-		r.event(kruize, "ImagesIgnored", msg)
+		if seen, ok := r.imagesWarned.Load(kruize.UID); !ok || seen.(int64) != kruize.Generation {
+			r.event(kruize, "ImagesIgnored", msg)
+			r.imagesWarned.Store(kruize.UID, kruize.Generation)
+		}
+	} else {
+		r.imagesWarned.Delete(kruize.UID)
 	}
 
 	// Normalize and validate cluster type (case-insensitive)
@@ -733,6 +742,9 @@ func (r *KruizeReconciler) reconcileNamespacedResource(ctx context.Context, owne
 		}
 		return fmt.Errorf("Failed to get namespace scoped resource %s %s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetName(), err)
 	}
+
+	// Create-only by design. An operand already running a CR-chosen image keeps
+	// it until the CR is deleted and re-applied; see the upgrade note.
 	return nil
 }
 

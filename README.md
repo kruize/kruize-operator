@@ -193,9 +193,12 @@ kubectl describe kruize <name> -n <namespace>
 creates operands and does not modify them afterwards (the CSV declares
 `capabilities: Basic Install`), so a Deployment created by an earlier release keeps the
 image that release gave it — including an image chosen in the CR, which runs as
-`kruize-sa` and its cluster grants. Nothing changes until the CR is replaced; the
-operator reports the mismatch as a `StaleOperandImage` warning event on the CR
-(`kubectl describe kruize <name> -n <namespace>`).
+`kruize-sa` and its cluster grants. Nothing changes until the CR is replaced. To check
+what a running operand is on:
+
+```sh
+kubectl -n openshift-tuning get deploy -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.template.spec.containers[*].image}{"\n"}{end}'
+```
 
 ```sh
 kubectl -n openshift-tuning delete kruize <name>     # operands go with it, via owner references

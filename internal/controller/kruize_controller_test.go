@@ -2387,3 +2387,56 @@ var _ = Describe("Operand RBAC preflight", func() {
 		Expect(newReconciler(false, stderrors.New("forbidden")).checkOperandRBAC(context.Background(), "any")).To(Succeed())
 	})
 })
+
+var _ = Describe("Duplicate Kruize CRs", func() {
+	// Every CR generates the same fixed names, so a second one must not be
+	// allowed to adopt the first's install or delete its shared PV/StorageClass.
+	It("rejects the newer CR and leaves the older one in charge", func() {
+		ctx := context.Background()
+		newCR := func(name string) *kruizev1alpha1.Kruize {
+			return &kruizev1alpha1.Kruize{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       name,
+					Namespace:  "default",
+					Finalizers: []string{kruizev1alpha1.KruizeFinalizer},
+				},
+				Spec: kruizev1alpha1.KruizeSpec{
+					Cluster_type: constants.ClusterTypeOpenShift,
+					Namespace:    "default",
+				},
+			}
+		}
+
+		// Same-second creation is the normal case in tests, so the name tie-break
+		// decides: "aaa-owner" is older than "zzz-duplicate".
+		owner, duplicate := newCR("aaa-owner"), newCR("zzz-duplicate")
+		Expect(k8sClient.Create(ctx, owner)).To(Succeed())
+		Expect(k8sClient.Create(ctx, duplicate)).To(Succeed())
+		defer func() {
+			_ = k8sClient.Delete(ctx, owner)
+			_ = k8sClient.Delete(ctx, duplicate)
+		}()
+
+		reconciler := &KruizeReconciler{
+			Client:           k8sClient,
+			Scheme:           k8sClient.Scheme(),
+			OperandNamespace: "default",
+		}
+
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{
+			NamespacedName: types.NamespacedName{Name: duplicate.Name, Namespace: duplicate.Namespace},
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(stderrors.Is(err, reconcile.TerminalError(nil))).To(BeTrue(), "expected a TerminalError, got %v", err)
+		Expect(err.Error()).To(ContainSubstring("already active"))
+
+		By("verifying the duplicate deployed nothing and cannot run cleanup")
+		expectNoResourcesOwnedBy(ctx, duplicate, "default")
+		fetched := &kruizev1alpha1.Kruize{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: duplicate.Name, Namespace: duplicate.Namespace}, fetched)).To(Succeed())
+		Expect(fetched.GetFinalizers()).NotTo(ContainElement(kruizev1alpha1.KruizeFinalizer))
+
+		By("verifying the older CR still owns the namespace")
+		Expect(reconciler.activeKruize(ctx, owner)).To(BeEmpty())
+	})
+})

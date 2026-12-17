@@ -170,6 +170,29 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, reconcile.TerminalError(err)
 	}
 
+	// Only one Kruize CR is honoured per namespace. Every CR generates the same
+	// fixed resource names, so a second one would adopt the first's deployment,
+	// and deleting it would take the first's PV and StorageClass with it. Oldest
+	// CR wins; a loser is stripped of its finalizer so it can never run cleanup
+	// against the shared resources. Skipped on the deletion path, where the CR
+	// still has to finalize whatever it owns.
+	if !common.IsBeingDeleted(kruize) {
+		active, err := r.activeKruize(ctx, kruize)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if active != "" {
+			if err := common.RemoveFinalizer(ctx, r.Client, kruize, kruizev1alpha1.KruizeFinalizer); err != nil {
+				return ctrl.Result{}, err
+			}
+			err := fmt.Errorf("Kruize %q is already active in namespace %q; only one Kruize resource is supported per namespace",
+				active, req.Namespace)
+			logger.Error(err, "Ignoring duplicate Kruize")
+			r.event(kruize, "DuplicateKruize", err.Error())
+			return ctrl.Result{}, reconcile.TerminalError(err)
+		}
+	}
+
 	// Validate the rest of the spec before adding a finalizer, so invalid
 	// configurations are rejected immediately.
 	if !common.IsBeingDeleted(kruize) {
@@ -485,6 +508,39 @@ func (r *KruizeReconciler) deployKruize(ctx context.Context, kruize *kruizev1alp
 
 	logger.Info("Successfully deployed Kruize components to namespace", "namespace", autotune_ns)
 	return nil
+}
+
+// activeKruize returns the name of the Kruize CR that owns this namespace when
+// that is some CR other than the one given, and "" when the given CR is the
+// owner. The oldest live CR wins; names break the tie, since creation
+// timestamps only have second granularity.
+func (r *KruizeReconciler) activeKruize(ctx context.Context, kruize *kruizev1alpha1.Kruize) (string, error) {
+	list := &kruizev1alpha1.KruizeList{}
+	if err := r.List(ctx, list, client.InNamespace(kruize.Namespace)); err != nil {
+		return "", fmt.Errorf("failed to list Kruize resources in %q: %w", kruize.Namespace, err)
+	}
+
+	owner := kruize
+	for i := range list.Items {
+		other := &list.Items[i]
+		if common.IsBeingDeleted(other) {
+			continue
+		}
+		if other.CreationTimestamp.Equal(&owner.CreationTimestamp) {
+			if other.Name < owner.Name {
+				owner = other
+			}
+			continue
+		}
+		if other.CreationTimestamp.Before(&owner.CreationTimestamp) {
+			owner = other
+		}
+	}
+
+	if owner.Name == kruize.Name {
+		return "", nil
+	}
+	return owner.Name, nil
 }
 
 // checkOperandRBAC verifies that the static operand RBAC actually binds

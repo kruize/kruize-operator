@@ -96,7 +96,7 @@ metadata:
     capabilities: Basic Install
     categories: Monitoring, Developer Tools
     containerImage: quay.io/kruize/kruize-operator:0.0.8
-    createdAt: "2026-12-16T13:27:09Z"
+    createdAt: "2026-12-16T16:19:40Z"
     description: Resource optimization tool for Kubernetes workloads
     operatorframework.io/suggested-namespace: openshift-tuning
     operators.operatorframework.io/builder: operator-sdk-v1.42.2
@@ -240,7 +240,6 @@ spec:
           - configmaps
           - persistentvolumeclaims
           - pods
-          - serviceaccounts
           - services
           verbs:
           - create
@@ -435,22 +434,6 @@ spec:
           - get
           - list
           - watch
-        - apiGroups:
-          - rbac.authorization.k8s.io
-          resources:
-          - rolebindings
-          verbs:
-          - create
-          - get
-          - list
-          - watch
-        - apiGroups:
-          - rbac.authorization.k8s.io
-          resources:
-          - roles
-          verbs:
-          - create
-          - get
         - apiGroups:
           - route.openshift.io
           resources:

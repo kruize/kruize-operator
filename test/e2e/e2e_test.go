@@ -224,11 +224,10 @@ var _ = Describe("controller", Ordered, func() {
 				return err
 			}, 2*time.Minute, 5*time.Second).Should(Succeed())
 
-			// Determine expected service account based on cluster type
-			expectedSA := "default"
-			if clusterType == constants.ClusterTypeOpenShift {
-				expectedSA = "kruize-sa"
-			}
+			// kruize-sa is installed statically on every cluster type now, so
+			// "default" is no longer expected anywhere (it would also pass
+			// vacuously, since every namespace has a default SA).
+			expectedSA := constants.OperandServiceAccount
 
 			By(fmt.Sprintf("checking that Kruize ServiceAccount '%s' is created", expectedSA))
 			Eventually(func() error {

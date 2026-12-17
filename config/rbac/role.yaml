@@ -10,7 +10,6 @@ rules:
   - configmaps
   - persistentvolumeclaims
   - pods
-  - serviceaccounts
   - services
   verbs:
   - create
@@ -205,22 +204,6 @@ rules:
   - get
   - list
   - watch
-- apiGroups:
-  - rbac.authorization.k8s.io
-  resources:
-  - rolebindings
-  verbs:
-  - create
-  - get
-  - list
-  - watch
-- apiGroups:
-  - rbac.authorization.k8s.io
-  resources:
-  - roles
-  verbs:
-  - create
-  - get
 - apiGroups:
   - route.openshift.io
   resources:

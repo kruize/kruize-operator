@@ -4,10 +4,10 @@
 # - For Minikube/Kind: monitoring (config/overlays/local)
 #
 # `make bundle` builds config/manifests, which uses this base directly with no
-# overlay, so this value is what gets baked into the bundle's operand
-# ClusterRoleBinding subjects. It must therefore match the CSV's
-# operatorframework.io/suggested-namespace -- installing the operator anywhere
-# else leaves kruize-sa without its cluster grants.
+# overlay, so this value is what the bundle is built around. It must match the
+# CSV's operatorframework.io/suggested-namespace, and the same namespace is
+# pinned for the operand subjects in config/rbac-kruize/openshift -- installing
+# the operator anywhere else leaves kruize-sa without its cluster grants.
 namespace: openshift-tuning
 
 # namePrefix removed from here and moved to config/rbac/kustomization.yaml
@@ -23,9 +23,10 @@ namespace: openshift-tuning
 resources:
 - ../crd
 - ../rbac
-# Operand RBAC (kruize-sa). Separate from ../rbac so it escapes that
-# kustomization's kruize-operator- namePrefix.
-- ../rbac-kruize
+# NOTE: operand RBAC (kruize-sa) is NOT here. It is platform-specific, so each
+# entry point picks its variant: config/overlays/openshift and config/manifests
+# take ../rbac-kruize/openshift, config/overlays/local takes
+# ../rbac-kruize/kubernetes.
 - ../manager
 # [WEBHOOK] To enable webhook, uncomment all the sections with [WEBHOOK] prefix including the one in
 # crd/kustomization.yaml

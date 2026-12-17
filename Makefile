@@ -181,10 +181,12 @@ docker-buildx: ## Build and push docker image for the manager for cross-platform
 	rm Dockerfile.cross
 
 .PHONY: build-installer
-build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment.
+build-installer: manifests generate kustomize ## Generate a consolidated YAML with CRDs and deployment. Use OVERLAY=openshift or OVERLAY=local (default: openshift).
 	mkdir -p dist
 	cd config/manager && $(KUSTOMIZE) edit set image controller=${IMG}
-	$(KUSTOMIZE) build config/default > dist/install.yaml
+	# Overlay, not config/default: the operand RBAC is platform-specific and is
+	# wired in per overlay (config/rbac-kruize/{openshift,kubernetes}).
+	$(KUSTOMIZE) build config/overlays/${OVERLAY} > dist/install.yaml
 
 ##@ Deployment
 

@@ -4,6 +4,8 @@ kind: Kustomization
 # Reference the base configuration
 resources:
 - ../../default
+# Operand RBAC without the OpenShift-only bindings.
+- ../../rbac-kruize/kubernetes
 
 # Set the namespace for local Kubernetes deployments (Minikube, Kind, etc.)
 namespace: monitoring

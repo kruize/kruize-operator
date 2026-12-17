@@ -77,7 +77,6 @@ func (r *KruizeReconciler) event(obj runtime.Object, reason, message string) {
 //+kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // Namespace-scoped resources: create only (deletion handled by OwnerReferences)
 //+kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create
-//+kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create
@@ -88,17 +87,16 @@ func (r *KruizeReconciler) event(obj runtime.Object, reason, message string) {
 //+kubebuilder:rbac:groups=batch,resources=cronjobs,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list
-//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles,verbs=get;create
-//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list;watch;create
 // Cluster-scoped resources: delete required (cannot use OwnerReferences)
 //+kubebuilder:rbac:groups="",resources=persistentvolumes,verbs=get;list;watch;create;delete
 //+kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;create;list;watch;delete
-// NOTE: no clusterroles/clusterrolebindings verbs. The operand's RBAC ships as
-// static bundle objects (config/rbac-kruize/), so the controller must not be
-// able to mint or alter cluster-wide grants (CVE-2026-133354).
+// NOTE: no serviceaccounts, roles, rolebindings, clusterroles or
+// clusterrolebindings verbs. The operand's identity and RBAC ship as static
+// bundle objects (config/rbac-kruize/), so the controller can mint neither
+// namespaced nor cluster-wide grants (CVE-2026-133354).
 // Read-only permissions
 //+kubebuilder:rbac:groups=inference.redhat.com,resources=instaslices,verbs=get;list;watch
 //+kubebuilder:rbac:groups=extensions,resources=ingresses,verbs=get;list;watch

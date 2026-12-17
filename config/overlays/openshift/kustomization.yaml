@@ -4,6 +4,8 @@ kind: Kustomization
 # Reference the base configuration
 resources:
 - ../../default
+# Operand RBAC including the OpenShift-only bindings.
+- ../../rbac-kruize/openshift
 
 # Set the namespace for OpenShift deployment
 namespace: openshift-tuning

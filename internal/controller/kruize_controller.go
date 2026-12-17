@@ -24,7 +24,6 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -67,9 +66,6 @@ type KruizeReconciler struct {
 	// who creates one in the wrong namespace never sees the operator's log.
 	// Optional: nil in unit tests.
 	Recorder record.EventRecorder
-	// imagesWarned is UID -> generation already warned about, so the
-	// ImagesIgnored event is not re-emitted on every reconcile.
-	imagesWarned sync.Map
 }
 
 // event records an event on the CR when a recorder is configured.
@@ -505,20 +501,6 @@ func (r *KruizeReconciler) deployKruize(ctx context.Context, kruize *kruizev1alp
 		"autotune_ui_image", constants.GetDefaultUIImage(),
 		"optimizer_image", constants.GetDefaultOptimizerImage())
 
-	// The image fields are deprecated and ignored. Say so out loud, or an admin
-	// who set one spends an afternoon wondering why the pod runs something else.
-	if kruize.Spec.Autotune_image != "" || kruize.Spec.Autotune_ui_image != "" || kruize.Spec.Optimizer_image != "" {
-		msg := "spec.autotune_image, spec.autotune_ui_image and spec.optimizer_image are ignored; " +
-			"operand images are set by the operator (DEFAULT_AUTOTUNE_IMAGE, DEFAULT_AUTOTUNE_UI_IMAGE, " +
-			"DEFAULT_OPTIMIZER_IMAGE on the manager deployment)"
-		logger.Info("Ignoring images named in the CR", "detail", msg)
-		if seen, ok := r.imagesWarned.Load(kruize.UID); !ok || seen.(int64) != kruize.Generation {
-			r.event(kruize, "ImagesIgnored", msg)
-			r.imagesWarned.Store(kruize.UID, kruize.Generation)
-		}
-	} else {
-		r.imagesWarned.Delete(kruize.UID)
-	}
 
 	// Normalize and validate cluster type (case-insensitive)
 	cluster_type := kruize.Spec.Cluster_type

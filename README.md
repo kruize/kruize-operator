@@ -43,11 +43,11 @@ The operator supports the following environment variables for configuration:
 
 #### Running custom operand images
 
-Operand images are chosen by the operator, not by the Kruize CR. `spec.autotune_image`,
-`spec.autotune_ui_image` and `spec.optimizer_image` are deprecated and ignored — setting
-one produces an `ImagesIgnored` event on the CR and changes nothing. This is deliberate:
-the operand runs as `kruize-sa`, which holds cluster-wide grants, so choosing its image
-is a cluster-admin action rather than a CR-author one.
+Operand images are chosen by the operator, not by the Kruize CR — the CR has no image
+fields. This is deliberate: the operand runs as `kruize-sa`, which holds cluster-wide
+grants, so choosing its image is a cluster-admin action rather than a CR-author one.
+(`spec.autotune_image`, `spec.autotune_ui_image` and `spec.optimizer_image` were removed;
+a CR that still sets one is rejected by the API server.)
 
 Set the three variables on the **operator deployment**. Pick the method that matches how
 the operator was installed.

@@ -340,8 +340,6 @@ var _ = Describe("Kruize Controller", func() {
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
 						Namespace:         "default",
-						Autotune_image:    constants.GetDefaultAutotuneImage(),
-						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -379,8 +377,6 @@ var _ = Describe("Kruize Controller", func() {
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
 						Namespace:         "default",
-						Autotune_image:    constants.GetDefaultAutotuneImage(),
-						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -425,8 +421,6 @@ var _ = Describe("Kruize Controller", func() {
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
 						Namespace:         "default",
-						Autotune_image:    constants.GetDefaultAutotuneImage(),
-						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -465,8 +459,6 @@ var _ = Describe("Kruize Controller", func() {
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
 						Namespace:         "default",
-						Autotune_image:    constants.GetDefaultAutotuneImage(),
-						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -773,22 +765,16 @@ var _ = Describe("Kruize Controller", func() {
 			Expect(generator.Autotune_ui_image).To(Equal(constants.GetDefaultUIImage()))
 		})
 
-		It("should ignore images named in the CR", func() {
-			// A CR author who could choose the image would choose what runs
-			// under kruize-sa and its cluster grants. Only the operator decides.
-			spec := &kruizev1alpha1.KruizeSpec{
-				Autotune_image:    "custom/image:v1.0",
-				Autotune_ui_image: "custom/ui:v1.0",
-				Optimizer_image:   "custom/optimizer:v1.0",
-			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, spec, getTestContext())
+		It("should run the operator's images, whatever the CR holds", func() {
+			// The CR has no image fields: nothing a CR author writes can change what
+			// runs under kruize-sa and its cluster grants.
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			Expect(generator.Autotune_image).To(Equal(constants.GetDefaultAutotuneImage()))
 			Expect(generator.Autotune_ui_image).To(Equal(constants.GetDefaultUIImage()))
 			Expect(generator.Optimizer_image).To(Equal(constants.GetDefaultOptimizerImage()))
 
-			// The generator fields are not what runs: check the pod specs too, so a
-			// builder reading the spec directly cannot slip a CR image through.
+			// Generator fields are not what runs: check the pod specs too.
 			resources := append(generator.CoreNamespacedResources(), generator.OptimizerNamespacedResources()...)
 			expectOperandImageDefaults(resources)
 		})
@@ -1654,22 +1640,10 @@ var _ = Describe("Kruize Controller", func() {
     			"Kruize UI deployment should use default UI image")
     	})
 
-    	It("should ignore images named in the CR on the Kubernetes path too", func() {
-    		spec := &kruizev1alpha1.KruizeSpec{
-    			Autotune_image:    "custom.registry/autotune:custom-tag",
-    			Autotune_ui_image: "custom.registry/ui:custom-tag",
-    			Optimizer_image:   "custom.registry/optimizer:custom-tag",
-    		}
+    	It("should run the operator's images on the Kubernetes path too", func() {
+    		generator := utils.NewKruizeResourceGenerator("test-custom-images", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
-    		By("creating a generator from a CR that names its own images")
-    		generator := utils.NewKruizeResourceGenerator("test-custom-images", constants.ClusterTypeMinikube, spec, getTestContext())
-
-    		By("verifying the operator's defaults win")
-    		Expect(generator.Autotune_image).To(Equal(constants.GetDefaultAutotuneImage()))
-    		Expect(generator.Autotune_ui_image).To(Equal(constants.GetDefaultUIImage()))
-    		Expect(generator.Optimizer_image).To(Equal(constants.GetDefaultOptimizerImage()))
-
-    		By("verifying the generated pod specs use them")
+    		By("verifying the generated pod specs use the operator's images")
     		resources := append(generator.CoreKubernetesNamespacedResources(),
     			generator.OptimizerKubernetesNamespacedResources()...)
     		expectOperandImageDefaults(resources)

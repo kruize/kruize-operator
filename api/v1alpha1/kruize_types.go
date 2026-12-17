@@ -32,22 +32,10 @@ type KruizeSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Cluster Type",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:select:openshift","urn:alm:descriptor:com.tectonic.ui:select:minikube","urn:alm:descriptor:com.tectonic.ui:select:kind"}
 	Cluster_type string `json:"cluster_type"`
 
-	// Deprecated: ignored. The operator pins the Autotune image; a cluster-admin
-	// changes it with DEFAULT_AUTOTUNE_IMAGE on the manager deployment. Letting a
-	// CR name the image would let its author choose what runs under kruize-sa.
-	// +optional
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Autotune Image (ignored)",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
-	Autotune_image    string `json:"autotune_image,omitempty"`
-
-	// Deprecated: ignored. See Autotune_image; override with DEFAULT_AUTOTUNE_UI_IMAGE.
-	// +optional
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Autotune UI Image (ignored)",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
-	Autotune_ui_image string `json:"autotune_ui_image,omitempty"`
-
-	// Deprecated: ignored. See Autotune_image; override with DEFAULT_OPTIMIZER_IMAGE.
-	// +optional
-	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Optimizer Image (ignored)",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:hidden"}
-	Optimizer_image   string `json:"optimizer_image,omitempty"`
+	// NOTE: there are no image fields. Operand images are the operator's choice,
+	// set by a cluster-admin with DEFAULT_AUTOTUNE_IMAGE, DEFAULT_AUTOTUNE_UI_IMAGE
+	// and DEFAULT_OPTIMIZER_IMAGE on the manager deployment. A CR that could name
+	// the image would let its author pick what runs under kruize-sa.
 
 	// Namespace Kruize is deployed into. It must equal the namespace of this
 	// Kruize resource, which must in turn be the operator's own namespace:

@@ -93,7 +93,7 @@ metadata:
     capabilities: Basic Install
     categories: Monitoring, Developer Tools
     containerImage: quay.io/kruize/kruize-operator:0.0.8
-    createdAt: "2026-12-18T07:12:25Z"
+    createdAt: "2026-12-18T07:13:41Z"
     description: Resource optimization tool for Kubernetes workloads
     operatorframework.io/suggested-namespace: openshift-tuning
     operators.operatorframework.io/builder: operator-sdk-v1.42.2
@@ -136,19 +136,6 @@ spec:
         name: ""
         version: v1
       specDescriptors:
-      - description: |-
-          Deprecated: ignored. The operator pins the Autotune image; a cluster-admin
-          changes it with DEFAULT_AUTOTUNE_IMAGE on the manager deployment. Letting a
-          CR name the image would let its author choose what runs under kruize-sa.
-        displayName: Autotune Image (ignored)
-        path: autotune_image
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:hidden
-      - description: 'Deprecated: ignored. See Autotune_image; override with DEFAULT_AUTOTUNE_UI_IMAGE.'
-        displayName: Autotune UI Image (ignored)
-        path: autotune_ui_image
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:hidden
       - description: Type of Kubernetes cluster (openshift, minikube, or kind)
         displayName: Cluster Type
         path: cluster_type
@@ -164,11 +151,6 @@ spec:
         path: namespace
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:text
-      - description: 'Deprecated: ignored. See Autotune_image; override with DEFAULT_OPTIMIZER_IMAGE.'
-        displayName: Optimizer Image (ignored)
-        path: optimizer_image
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:hidden
       version: v1alpha1
   description: |
     Kruize is resource optimization tool for Kubernetes that helps you achieve significant cost

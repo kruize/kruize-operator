@@ -81,14 +81,8 @@ DEFAULT_AUTOTUNE_IMAGE=my-registry.io/kruize/autotune_operator:custom-tag make r
 
 The values are read when the operator builds the operand resources, so the manager pod
 must restart first (`kubectl set env` and the Subscription patch both trigger a rollout).
-Existing Kruize workloads are never modified in place — delete and re-apply the CR to pick
-up new images:
-
-```sh
-kubectl -n openshift-tuning delete kruize <name>
-kubectl -n openshift-tuning apply -f config/samples/v1alpha1_kruize.yaml
-kubectl -n openshift-tuning get deployment kruize -o jsonpath='{.spec.template.spec.containers[0].image}'
-```
+Existing Kruize workloads are never modified in place — see [Upgrade note](#upgrade-note)
+for the delete-and-re-apply step.
 
 For images in a private registry, link the pull secret to the operand service account:
 `oc secrets link kruize-sa <secret> --for=pull`.
@@ -194,6 +188,23 @@ kubectl describe kruize <name> -n <namespace>
 ```
 
 #### Upgrade note
+
+**Required after upgrading: delete and re-apply every Kruize resource.** The operator
+creates operands and does not modify them afterwards (the CSV declares
+`capabilities: Basic Install`), so a Deployment created by an earlier release keeps the
+image that release gave it — including an image chosen in the CR, which runs as
+`kruize-sa` and its cluster grants. Nothing changes until the CR is replaced; the
+operator reports the mismatch as a `StaleOperandImage` warning event on the CR
+(`kubectl describe kruize <name> -n <namespace>`).
+
+```sh
+kubectl -n openshift-tuning delete kruize <name>     # operands go with it, via owner references
+kubectl -n openshift-tuning apply -f config/samples/v1alpha1_kruize.yaml
+kubectl -n openshift-tuning get deployment kruize -o jsonpath='{.spec.template.spec.containers[0].image}'
+```
+
+The same step picks up new `DEFAULT_*_IMAGE` values; see
+[Running custom operand images](#running-custom-operand-images).
 
 If an earlier release deployed Kruize from a resource whose namespace (or
 `spec.namespace`) was not the operator's, that resource is no longer reconciled.

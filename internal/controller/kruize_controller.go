@@ -50,6 +50,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
+// duplicateRequeueInterval is how often a CR that lost the one-per-namespace
+// race is re-checked, so it takes over if the active CR is deleted.
+const duplicateRequeueInterval = time.Minute
+
 // KruizeReconciler reconciles a Kruize object
 type KruizeReconciler struct {
 	client.Client
@@ -173,24 +177,29 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	// Only one Kruize CR is honoured per namespace. Every CR generates the same
 	// fixed resource names, so a second one would adopt the first's deployment,
 	// and deleting it would take the first's PV and StorageClass with it. Oldest
-	// CR wins; a loser is stripped of its finalizer so it can never run cleanup
-	// against the shared resources. Skipped on the deletion path, where the CR
-	// still has to finalize whatever it owns.
-	if !common.IsBeingDeleted(kruize) {
-		active, err := r.activeKruize(ctx, kruize)
-		if err != nil {
+	// deployable CR wins; a loser is stripped of its finalizer so it can never
+	// run cleanup against the shared resources. This runs on the deletion path
+	// too: a loser owns nothing, so finalizing it would delete the active
+	// installation's cluster-scoped resources, which share its fixed names.
+	active, err := r.activeKruize(ctx, kruize)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if active != "" {
+		if err := common.RemoveFinalizer(ctx, r.Client, kruize, kruizev1alpha1.KruizeFinalizer); err != nil {
 			return ctrl.Result{}, err
 		}
-		if active != "" {
-			if err := common.RemoveFinalizer(ctx, r.Client, kruize, kruizev1alpha1.KruizeFinalizer); err != nil {
-				return ctrl.Result{}, err
-			}
-			err := fmt.Errorf("Kruize %q is already active in namespace %q; only one Kruize resource is supported per namespace",
-				active, req.Namespace)
-			logger.Error(err, "Ignoring duplicate Kruize")
-			r.event(kruize, "DuplicateKruize", err.Error())
-			return ctrl.Result{}, reconcile.TerminalError(err)
+		if common.IsBeingDeleted(kruize) {
+			return ctrl.Result{}, nil
 		}
+		msg := fmt.Sprintf("Kruize %q is already active in namespace %q; only one Kruize resource is supported per namespace",
+			active, req.Namespace)
+		logger.Info("Ignoring duplicate Kruize", "active", active)
+		r.event(kruize, "DuplicateKruize", msg)
+		// Deliberately not a TerminalError: the active CR can go away at any
+		// time, and this one must then take over on its own rather than wait
+		// for an edit or an operator restart.
+		return ctrl.Result{RequeueAfter: duplicateRequeueInterval}, nil
 	}
 
 	// Validate the rest of the spec before adding a finalizer, so invalid
@@ -510,10 +519,19 @@ func (r *KruizeReconciler) deployKruize(ctx context.Context, kruize *kruizev1alp
 	return nil
 }
 
+// deployable reports whether a Kruize CR is one the operator would actually act
+// on. A CR that fails these checks never deploys anything, so it must not be
+// counted as the namespace's owner - otherwise a typo in a first CR locks out
+// every valid one created after it.
+func deployable(kruize *kruizev1alpha1.Kruize) bool {
+	return kruize.Spec.Namespace == kruize.Namespace &&
+		constants.IsValidClusterType(kruize.Spec.Cluster_type)
+}
+
 // activeKruize returns the name of the Kruize CR that owns this namespace when
 // that is some CR other than the one given, and "" when the given CR is the
-// owner. The oldest live CR wins; names break the tie, since creation
-// timestamps only have second granularity.
+// owner. The oldest live, deployable CR wins; names break the tie, since
+// creation timestamps only have second granularity.
 func (r *KruizeReconciler) activeKruize(ctx context.Context, kruize *kruizev1alpha1.Kruize) (string, error) {
 	list := &kruizev1alpha1.KruizeList{}
 	if err := r.List(ctx, list, client.InNamespace(kruize.Namespace)); err != nil {
@@ -523,7 +541,7 @@ func (r *KruizeReconciler) activeKruize(ctx context.Context, kruize *kruizev1alp
 	owner := kruize
 	for i := range list.Items {
 		other := &list.Items[i]
-		if common.IsBeingDeleted(other) {
+		if common.IsBeingDeleted(other) || !deployable(other) {
 			continue
 		}
 		if other.CreationTimestamp.Equal(&owner.CreationTimestamp) {

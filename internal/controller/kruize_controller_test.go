@@ -32,6 +32,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
@@ -2391,21 +2392,22 @@ var _ = Describe("Operand RBAC preflight", func() {
 var _ = Describe("Duplicate Kruize CRs", func() {
 	// Every CR generates the same fixed names, so a second one must not be
 	// allowed to adopt the first's install or delete its shared PV/StorageClass.
-	It("rejects the newer CR and leaves the older one in charge", func() {
-		ctx := context.Background()
-		newCR := func(name string) *kruizev1alpha1.Kruize {
-			return &kruizev1alpha1.Kruize{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:       name,
-					Namespace:  "default",
-					Finalizers: []string{kruizev1alpha1.KruizeFinalizer},
-				},
-				Spec: kruizev1alpha1.KruizeSpec{
-					Cluster_type: constants.ClusterTypeOpenShift,
-					Namespace:    "default",
-				},
-			}
+	newCR := func(name string) *kruizev1alpha1.Kruize {
+		return &kruizev1alpha1.Kruize{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:       name,
+				Namespace:  "default",
+				Finalizers: []string{kruizev1alpha1.KruizeFinalizer},
+			},
+			Spec: kruizev1alpha1.KruizeSpec{
+				Cluster_type: constants.ClusterTypeOpenShift,
+				Namespace:    "default",
+			},
 		}
+	}
+
+	It("requeues the newer CR and leaves the older one in charge", func() {
+		ctx := context.Background()
 
 		// Same-second creation is the normal case in tests, so the name tie-break
 		// decides: "aaa-owner" is older than "zzz-duplicate".
@@ -2423,12 +2425,13 @@ var _ = Describe("Duplicate Kruize CRs", func() {
 			OperandNamespace: "default",
 		}
 
-		_, err := reconciler.Reconcile(ctx, reconcile.Request{
+		// Not a TerminalError: the loser keeps being re-checked so it can take
+		// over if the active CR is deleted.
+		result, err := reconciler.Reconcile(ctx, reconcile.Request{
 			NamespacedName: types.NamespacedName{Name: duplicate.Name, Namespace: duplicate.Namespace},
 		})
-		Expect(err).To(HaveOccurred())
-		Expect(stderrors.Is(err, reconcile.TerminalError(nil))).To(BeTrue(), "expected a TerminalError, got %v", err)
-		Expect(err.Error()).To(ContainSubstring("already active"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result.RequeueAfter).To(Equal(duplicateRequeueInterval))
 
 		By("verifying the duplicate deployed nothing and cannot run cleanup")
 		expectNoResourcesOwnedBy(ctx, duplicate, "default")
@@ -2438,5 +2441,64 @@ var _ = Describe("Duplicate Kruize CRs", func() {
 
 		By("verifying the older CR still owns the namespace")
 		Expect(reconciler.activeKruize(ctx, owner)).To(BeEmpty())
+	})
+
+	It("does not let an undeployable CR lock out a valid one", func() {
+		ctx := context.Background()
+		reconciler := &KruizeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(), OperandNamespace: "default"}
+
+		badType, wrongNS := newCR("aaa-bad-cluster-type"), newCR("aab-wrong-namespace")
+		badType.Spec.Cluster_type = "not-a-cluster-type"
+		wrongNS.Spec.Namespace = "somewhere-else"
+		good := newCR("zzz-good")
+
+		for _, cr := range []*kruizev1alpha1.Kruize{badType, wrongNS, good} {
+			Expect(k8sClient.Create(ctx, cr)).To(Succeed())
+			defer func(cr *kruizev1alpha1.Kruize) { _ = k8sClient.Delete(ctx, cr) }(cr)
+		}
+
+		Expect(reconciler.activeKruize(ctx, good)).To(BeEmpty())
+
+		By("verifying the broken CRs are rejected on their own merits, not as duplicates")
+		for _, cr := range []*kruizev1alpha1.Kruize{badType, wrongNS} {
+			_, err := reconciler.Reconcile(ctx, reconcile.Request{
+				NamespacedName: types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace},
+			})
+			Expect(err).To(HaveOccurred())
+			Expect(stderrors.Is(err, reconcile.TerminalError(nil))).To(BeTrue(), "expected a TerminalError, got %v", err)
+			Expect(err.Error()).NotTo(ContainSubstring("already active"))
+		}
+	})
+
+	It("deletes a losing CR without running cleanup on the shared resources", func() {
+		ctx := context.Background()
+		owner, duplicate := newCR("aaa-owner"), newCR("zzz-duplicate")
+		duplicate.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+
+		var deleted []string
+		c := fake.NewClientBuilder().
+			WithObjects(owner, duplicate).
+			WithInterceptorFuncs(interceptor.Funcs{
+				Delete: func(_ context.Context, _ client.WithWatch, obj client.Object, _ ...client.DeleteOption) error {
+					deleted = append(deleted, obj.GetName())
+					return nil
+				},
+			}).Build()
+		reconciler := &KruizeReconciler{Client: c, Scheme: c.Scheme(), OperandNamespace: "default"}
+
+		_, err := reconciler.Reconcile(ctx, reconcile.Request{
+			NamespacedName: types.NamespacedName{Name: duplicate.Name, Namespace: duplicate.Namespace},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(deleted).To(BeEmpty(), "finalizeKruize must not run for a CR that owns nothing")
+
+		By("verifying the finalizer was dropped so the CR can go away")
+		fetched := &kruizev1alpha1.Kruize{}
+		err = c.Get(ctx, types.NamespacedName{Name: duplicate.Name, Namespace: duplicate.Namespace}, fetched)
+		if err == nil {
+			Expect(fetched.GetFinalizers()).NotTo(ContainElement(kruizev1alpha1.KruizeFinalizer))
+		} else {
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		}
 	})
 })

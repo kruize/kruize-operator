@@ -106,17 +106,22 @@ kubectl set env deployment/kruize-operator-controller-manager -n <namespace> \
 Add it to the `env:` block in `config/manager/manager.yaml` to bake it into every deploy,
 or to the Subscription's `spec.config.env` for an OperatorHub/OLM install.
 
-**What finalization actually deletes:** namespace-scoped resources carry owner
-references, so Kubernetes garbage-collects them. The finalizer only deletes what
-cannot hold an owner reference — the Kruize DB PersistentVolume and the `manual`
-StorageClass. A PersistentVolume whose reclaim policy makes the backing storage
-release slowly is the usual reason the default 30s is not enough; cleanup that
-times out is retried on the next reconcile, so a CR is not left stuck.
+**What finalization actually deletes:** nothing, as of this release. The operator
+creates no cluster-scoped objects — operand RBAC is installed statically and
+storage is provisioned by the cluster — and every namespaced object it creates
+carries an owner reference, so Kubernetes garbage-collects them when the Kruize
+resource goes. The finalizer remains only to release the resource cleanly.
 
-**When to adjust the timeout:**
-- Increase if PersistentVolume deletion is slow on your storage backend
-- Increase if you experience network latency issues
-- Decrease for faster failure detection in development environments
+The database **PersistentVolumeClaim is the exception**: it is deliberately left
+unowned, so deleting the Kruize resource does not delete the claim and a
+StorageClass with the usual `Delete` reclaim policy cannot destroy the database
+with it. Remove it by hand when you mean to discard the data:
+`kubectl -n <namespace> delete pvc kruize-db-pv-claim`.
+
+**When to adjust the timeout:** the default 30s is ample now that finalization
+deletes nothing. Raise it only if API server latency makes the release itself
+time out; a timed-out cleanup is retried on the next reconcile, so the resource
+is not left stuck.
 
 ### Deployment
 
@@ -228,19 +233,33 @@ The same step picks up new `DEFAULT_*_IMAGE` values; see
 [Running custom operand images](#running-custom-operand-images).
 
 An earlier release created a `manual` StorageClass and a hostPath
-PersistentVolume for the database. Neither is created or deleted any more, and
-`spec.persistentVolume` has been removed from the resource — depending on the
-client, a resource that still sets it is either rejected (`kubectl` strict
-validation) or has the field silently dropped. Existing installs keep their bound
-claim; only a fresh install uses the cluster's provisioner. The leftover `manual`
-StorageClass and `kruize-db-pv-volume`/`kruize-db-pv` PersistentVolume can be
-deleted by hand once nothing is bound to them.
+PersistentVolume for the database. Neither is created any more, and neither is
+deleted — the operator no longer touches cluster-scoped storage at all, so the
+leftovers stay until an admin removes them. Delete them by hand once nothing is
+bound to them:
+
+```sh
+kubectl get pv kruize-db-pv-volume kruize-db-pv
+kubectl get storageclass manual
+```
+
+`spec.persistentVolume` has been removed from the resource. What happens to a
+manifest that still sets it depends on the client: `kubectl apply
+--validate=strict` (the default for `kubectl` against a server that supports it)
+rejects the unknown field, while a client that does not request strict validation
+has the field silently pruned by the API server and the resource is accepted
+without it. Either way the setting has no effect — check your manifests rather
+than relying on an error.
+
+Existing installs keep their bound claim; only a fresh install uses the cluster's
+provisioner.
 
 If an earlier release deployed Kruize from a resource whose namespace (or
 `spec.namespace`) was not the operator's, that resource is no longer reconciled.
-Delete it — its Deployments, Services and PVC are removed with it, via owner
-references — but note that the cluster-scoped objects it created are **not**
-removed automatically:
+Delete it — its Deployments and Services are removed with it, via owner
+references. Its database claim is not: the claim is unowned so that deleting a
+Kruize resource never discards the data. Neither are the cluster-scoped objects
+it created:
 
 - ClusterRoles `kruize-recommendation-updater`, `kruize-edit-ko`, `instaslices-access`
 - ClusterRoleBindings `kruize-recommendation-updater-crb`, `kruize-edit-ko-binding`,

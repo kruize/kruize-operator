@@ -249,7 +249,7 @@ func (g *KruizeResourceGenerator) getDBVolumeMounts() []corev1.VolumeMount {
 
 // getDBVolumes returns volumes for kruize-db pod with defaults
 func (g *KruizeResourceGenerator) getDBVolumes() []corev1.Volume {
-	pvcName := g.getPVCName("kruize-db-pv-claim")
+	pvcName := g.getPVCName(DefaultOpenShiftPVCName)
 
 	defaultVolumes := []corev1.Volume{
 		{
@@ -305,7 +305,7 @@ func (g *KruizeResourceGenerator) getDBVolumeMountsKubernetes() []corev1.VolumeM
 
 // getDBVolumesKubernetes returns volumes for kruize-db pod with Kubernetes defaults
 func (g *KruizeResourceGenerator) getDBVolumesKubernetes() []corev1.Volume {
-	pvcName := g.getPVCName("kruize-db-pvc")
+	pvcName := g.getPVCName(DefaultKubernetesPVCName)
 
 	defaultVolumes := []corev1.Volume{
 		{
@@ -362,6 +362,25 @@ func (g *KruizeResourceGenerator) getPVCConfig() (storageSize, storageClassName 
 		}
 	}
 	return storageSize, pvc.StorageClassName, accessModes
+}
+
+// Default names of the Kruize database claim, per platform.
+const (
+	DefaultOpenShiftPVCName  = "kruize-db-pv-claim"
+	DefaultKubernetesPVCName = "kruize-db-pvc"
+)
+
+// DBPersistentVolumeClaimName returns the name of the Kruize database claim for
+// a cluster type, honouring a name set on the resource. Exported because the
+// controller has to recognise this one claim among any others in the namespace.
+func DBPersistentVolumeClaimName(spec *kruizev1alpha1.KruizeSpec, clusterType string) string {
+	if spec != nil && spec.PersistentVolumeClaim != nil && spec.PersistentVolumeClaim.Name != "" {
+		return spec.PersistentVolumeClaim.Name
+	}
+	if clusterType == constants.ClusterTypeOpenShift || clusterType == "" {
+		return DefaultOpenShiftPVCName
+	}
+	return DefaultKubernetesPVCName
 }
 
 // getPVCName returns the PVC name from spec or default
@@ -496,7 +515,7 @@ func (g *KruizeResourceGenerator) generateRoute(name, serviceName, targetPort st
 
 // kruizeDBPersistentVolumeClaim generates the PersistentVolumeClaim for the Kruize database.
 func (g *KruizeResourceGenerator) kruizeDBPersistentVolumeClaim() *corev1.PersistentVolumeClaim {
-	return g.dbPersistentVolumeClaim("kruize-db-pv-claim")
+	return g.dbPersistentVolumeClaim(DefaultOpenShiftPVCName)
 }
 
 // kruizeConfigMap generates the main ConfigMap for Kruize.
@@ -1098,7 +1117,7 @@ func (g *KruizeResourceGenerator) kruizeUINginxService() *corev1.Service {
 
 // kruizeDBPersistentVolumeClaimKubernetes generates PVC for Kind/Minikube/Kubernetes
 func (g *KruizeResourceGenerator) kruizeDBPersistentVolumeClaimKubernetes() *corev1.PersistentVolumeClaim {
-	return g.dbPersistentVolumeClaim("kruize-db-pvc")
+	return g.dbPersistentVolumeClaim(DefaultKubernetesPVCName)
 }
 
 // kruizeDBDeploymentKubernetes generates DB deployment for Kind/Minikube with init container

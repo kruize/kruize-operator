@@ -1285,7 +1285,7 @@ var _ = Describe("Kruize Controller", func() {
 				Expect(pvc).NotTo(BeNil(), "PersistentVolumeClaim should exist for %s", clusterType)
 				Expect(pvc.Name).To(Equal(name))
 				Expect(pvc.Spec.StorageClassName).To(BeNil(), "an empty class must be omitted, not set to \"\"")
-				Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal(constants.DefaultPVCStorageSize))
+				Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("1Gi"))
 				Expect(pvc.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}))
 			}
 		})
@@ -2379,7 +2379,7 @@ var _ = Describe("Duplicate Kruize CRs", func() {
 	})
 })
 
-var _ = Describe("Pending PVC reporting", func() {
+var _ = Describe("Pending DB claim reporting", func() {
 	// The operator creates the claim but not the volume, so a cluster with no
 	// default StorageClass leaves it Pending and the pods never start. The only
 	// other symptom is a pod-readiness timeout that names nothing.
@@ -2393,34 +2393,117 @@ var _ = Describe("Pending PVC reporting", func() {
 		}
 	}
 
-	report := func(objs ...client.Object) *record.FakeRecorder {
+	reportFor := func(spec kruizev1alpha1.KruizeSpec, objs ...client.Object) *record.FakeRecorder {
 		recorder := record.NewFakeRecorder(10)
 		c := fake.NewClientBuilder().WithObjects(objs...).Build()
 		r := &KruizeReconciler{Client: c, Scheme: c.Scheme(), Recorder: recorder}
-		r.reportPendingPVCs(context.Background(), &kruizev1alpha1.Kruize{
+		r.reportPendingDBClaim(context.Background(), &kruizev1alpha1.Kruize{
 			ObjectMeta: metav1.ObjectMeta{Name: "kruize-sample", Namespace: ns},
+			Spec:       spec,
 		}, ns)
 		return recorder
 	}
 
+	openShift := kruizev1alpha1.KruizeSpec{Cluster_type: constants.ClusterTypeOpenShift}
+
+	report := func(objs ...client.Object) *record.FakeRecorder {
+		return reportFor(openShift, objs...)
+	}
+
 	It("names the claim and blames the cluster default when no class is set", func() {
-		recorder := report(pvc("kruize-db-pv-claim", "Pending", nil))
+		recorder := report(pvc(utils.DefaultOpenShiftPVCName, "Pending", nil))
 		var event string
 		Eventually(recorder.Events).Should(Receive(&event))
 		Expect(event).To(ContainSubstring("PersistentVolumeClaimPending"))
-		Expect(event).To(ContainSubstring("kruize-db-pv-claim"))
+		Expect(event).To(ContainSubstring(utils.DefaultOpenShiftPVCName))
 		Expect(event).To(ContainSubstring("default StorageClass"))
 	})
 
 	It("names the storage class the CR asked for", func() {
 		class := "nonexistent-class"
-		recorder := report(pvc("kruize-db-pv-claim", "Pending", &class))
+		recorder := report(pvc(utils.DefaultOpenShiftPVCName, "Pending", &class))
 		var event string
 		Eventually(recorder.Events).Should(Receive(&event))
 		Expect(event).To(ContainSubstring("nonexistent-class"))
 	})
 
 	It("says nothing once the claim is bound", func() {
-		Expect(report(pvc("kruize-db-pv-claim", "Bound", nil)).Events).NotTo(Receive())
+		Expect(report(pvc(utils.DefaultOpenShiftPVCName, "Bound", nil)).Events).NotTo(Receive())
+	})
+
+	It("ignores another workload's Pending claim in the same namespace", func() {
+		// Reporting it would blame Kruize for someone else's storage and leak
+		// the claim name to anyone who can read the CR but not the claims.
+		recorder := report(
+			pvc(utils.DefaultOpenShiftPVCName, "Bound", nil),
+			pvc("someone-elses-data", "Pending", nil),
+		)
+		Expect(recorder.Events).NotTo(Receive())
+	})
+
+	It("follows a claim renamed through the spec", func() {
+		spec := kruizev1alpha1.KruizeSpec{
+			Cluster_type:          constants.ClusterTypeMinikube,
+			PersistentVolumeClaim: &kruizev1alpha1.PersistentVolumeClaimSpec{Name: "custom-claim"},
+		}
+		recorder := reportFor(spec, pvc("custom-claim", "Pending", nil))
+		var event string
+		Eventually(recorder.Events).Should(Receive(&event))
+		Expect(event).To(ContainSubstring("custom-claim"))
+	})
+
+	It("says nothing when the claim does not exist yet", func() {
+		Expect(report().Events).NotTo(Receive())
+	})
+})
+
+var _ = Describe("Database claim ownership", func() {
+	// Owner references drive garbage collection, and a StorageClass with the
+	// usual Delete reclaim policy destroys the volume behind a deleted claim.
+	// Owning the claim would make `kubectl delete kruize` discard the database.
+	It("leaves the claim unowned while owning the workloads", func() {
+		ctx := context.Background()
+		const ns = "default"
+
+		owner := &kruizev1alpha1.Kruize{
+			ObjectMeta: metav1.ObjectMeta{Name: "claim-owner-test", Namespace: ns},
+			Spec: kruizev1alpha1.KruizeSpec{
+				Cluster_type: constants.ClusterTypeOpenShift,
+				Namespace:    ns,
+			},
+		}
+		Expect(k8sClient.Create(ctx, owner)).To(Succeed())
+		defer func() { _ = k8sClient.Delete(ctx, owner) }()
+
+		reconciler := &KruizeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+
+		claim := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: "unowned-claim", Namespace: ns},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+				},
+			},
+		}
+		Expect(reconciler.reconcileNamespacedResource(ctx, owner, claim)).To(Succeed())
+		defer func() { _ = k8sClient.Delete(ctx, claim) }()
+
+		fetched := &corev1.PersistentVolumeClaim{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: claim.Name, Namespace: ns}, fetched)).To(Succeed())
+		Expect(fetched.OwnerReferences).To(BeEmpty(),
+			"an owned claim is garbage-collected with the CR, taking the database with it")
+
+		By("verifying other namespaced resources are still owned, so they are cleaned up")
+		service := &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "owned-service", Namespace: ns},
+			Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080}}},
+		}
+		Expect(reconciler.reconcileNamespacedResource(ctx, owner, service)).To(Succeed())
+		defer func() { _ = k8sClient.Delete(ctx, service) }()
+
+		fetchedSvc := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: service.Name, Namespace: ns}, fetchedSvc)).To(Succeed())
+		Expect(fetchedSvc.OwnerReferences).NotTo(BeEmpty())
 	})
 })

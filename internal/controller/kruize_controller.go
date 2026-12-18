@@ -434,8 +434,8 @@ func (r *KruizeReconciler) waitForKruizePods(ctx context.Context, namespace stri
 				continue
 			}
 
-			logger.Info("Pod status check", "ready", readyPods, "total", totalPods, "namespace", namespace)
-			fmt.Printf("Pod status: %v\n", podStatus)
+			logger.Info("Pod status check", "ready", readyPods, "total", totalPods,
+				"namespace", namespace, "pods", podStatus)
 
 			// Check if we have all required pods running (kruize, kruize-ui-nginx, kruize-db, kruize-optimizer)
 			if readyPods >= 4 && totalPods >= 4 {
@@ -449,6 +449,9 @@ func (r *KruizeReconciler) waitForKruizePods(ctx context.Context, namespace stri
 }
 
 func (r *KruizeReconciler) checkKruizePodsStatus(ctx context.Context, namespace string) (int, int, map[string]string, error) {
+	// Per-pod lines are at V(1): this runs on every tick of the readiness poll.
+	logger := log.FromContext(ctx)
+
 	podList := &corev1.PodList{}
 	err := r.Client.List(ctx, podList, client.InNamespace(namespace))
 	if err != nil {
@@ -472,7 +475,7 @@ func (r *KruizeReconciler) checkKruizePodsStatus(ctx context.Context, namespace 
 	readyCount := 0
 	for _, pod := range kruizePods {
 		podStatus[pod.Name] = string(pod.Status.Phase)
-		fmt.Printf("Pod %s status: %s\n", pod.Name, pod.Status.Phase)
+		logger.V(1).Info("Pod status", "pod", pod.Name, "phase", pod.Status.Phase)
 
 		// Check if pod is ready
 		if pod.Status.Phase == corev1.PodRunning {
@@ -480,7 +483,7 @@ func (r *KruizeReconciler) checkKruizePodsStatus(ctx context.Context, namespace 
 			for _, condition := range pod.Status.Conditions {
 				if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
 					readyCount++
-					fmt.Printf("Pod %s is ready\n", pod.Name)
+					logger.V(1).Info("Pod is ready", "pod", pod.Name)
 					break
 				}
 			}

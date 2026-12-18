@@ -32,9 +32,6 @@ spec:
       - kind: Deployment
         name: ""
         version: v1
-      - kind: PersistentVolume
-        name: ""
-        version: v1
       - kind: PersistentVolumeClaim
         name: ""
         version: v1
@@ -42,9 +39,6 @@ spec:
         name: ""
         version: v1
       - kind: ServiceAccount
-        name: ""
-        version: v1
-      - kind: StorageClass
         name: ""
         version: v1
       specDescriptors:
@@ -111,12 +105,12 @@ spec:
     **Optional resource and storage fields (applicable to all cluster types):**
     - **kruize.resources**: Resource limits and requests for Kruize container
     - **kruize-db.resources**: Resource limits and requests for Kruize database container
-    - **persistentVolume**: PersistentVolume configuration for database storage
     - **persistentVolumeClaim**: PersistentVolumeClaim configuration for database storage
 
-    Note: For local development on **minikube/kind** clusters, these resource configurations, PersistentVolume, and
-    PersistentVolumeClaim can be omitted. For other environments (including **OpenShift**) and non-local/minikube/kind
-    setups, configuring these fields is recommended.
+    Note: the operator creates the PersistentVolumeClaim only - the cluster's default StorageClass provisions the
+    volume behind it, so the cluster needs one (or a class named in **persistentVolumeClaim.storageClassName**).
+    These fields can be omitted on **minikube/kind** and on any cluster whose default StorageClass suits the
+    Kruize database.
 
     ### Recommended Namespaces
     - **OpenShift clusters**: Use **openshift-tuning** namespace

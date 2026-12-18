@@ -160,50 +160,6 @@ spec:
               optimizer_image:
                 description: Container image for Kruize Optimizer
                 type: string
-              persistentVolume:
-                description: Persistent Volume configuration
-                properties:
-                  accessModes:
-                    description: Access modes for the persistent volume
-                    items:
-                      description: PersistentVolumeAccessMode defines the access mode
-                        for persistent volumes
-                      enum:
-                      - ReadWriteOnce
-                      - ReadOnlyMany
-                      - ReadWriteMany
-                      - ReadWriteOncePod
-                      type: string
-                    maxItems: 4
-                    type: array
-                  capacity:
-                    description: Capacity defines the storage capacity
-                    properties:
-                      storage:
-                        description: Storage size (e.g., "500Mi", "1Gi")
-                        type: string
-                    type: object
-                  hostPath:
-                    description: Host path configuration
-                    properties:
-                      path:
-                        description: Path of the directory on the host
-                        type: string
-                    required:
-                    - path
-                    type: object
-                  labels:
-                    additionalProperties:
-                      type: string
-                    description: Labels for the PersistentVolume
-                    type: object
-                  name:
-                    description: Name of the PersistentVolume
-                    type: string
-                  storageClassName:
-                    description: Storage class name
-                    type: string
-                type: object
               persistentVolumeClaim:
                 description: Persistent Volume Claim configuration
                 properties:
@@ -236,7 +192,14 @@ spec:
                           required
                         properties:
                           storage:
-                            description: Storage size (e.g., "500Mi", "1Gi")
+                            description: |-
+                              Storage size for the Kruize database claim, as a Kubernetes quantity
+                              (e.g. "500Mi", "1Gi", "2Ti"). Validated for format only - a malformed
+                              value is rejected here rather than silently falling back to the default.
+                              How much an editor may actually provision is a cluster policy, not an
+                              operator one: set a ResourceQuota on requests.storage in the operator's
+                              namespace to bound it.
+                            pattern: ^([+]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$
                             type: string
                         type: object
                     type: object

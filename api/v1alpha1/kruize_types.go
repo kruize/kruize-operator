@@ -176,8 +176,14 @@ type PersistentVolumeClaimSpec struct {
 
 // StorageCapacity defines storage capacity
 type StorageCapacity struct {
-	// Storage size (e.g., "500Mi", "1Gi")
+	// Storage size for the Kruize database claim, as a Kubernetes quantity
+	// (e.g. "500Mi", "1Gi", "2Ti"). Validated for format only - a malformed
+	// value is rejected here rather than silently falling back to the default.
+	// How much an editor may actually provision is a cluster policy, not an
+	// operator one: set a ResourceQuota on requests.storage in the operator's
+	// namespace to bound it.
 	// +optional
+	// +kubebuilder:validation:Pattern=`^([+]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$`
 	Storage string `json:"storage,omitempty"`
 }
 

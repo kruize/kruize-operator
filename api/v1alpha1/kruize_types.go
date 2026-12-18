@@ -51,10 +51,6 @@ type KruizeSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Namespace",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
 	Namespace string `json:"namespace"`
 
-	// Persistent Volume configuration
-	// +optional
-	PersistentVolume *PersistentVolumeSpec `json:"persistentVolume,omitempty"`
-
 	// Persistent Volume Claim configuration
 	// +optional
 	PersistentVolumeClaim *PersistentVolumeClaimSpec `json:"persistentVolumeClaim,omitempty"`
@@ -152,35 +148,9 @@ const (
 	ReadWriteOncePod PersistentVolumeAccessMode = "ReadWriteOncePod"
 )
 
-// PersistentVolumeSpec defines PersistentVolume configuration
-type PersistentVolumeSpec struct {
-	// Name of the PersistentVolume
-	// +optional
-	Name string `json:"name,omitempty"`
-
-	// Storage class name
-	// +optional
-	StorageClassName string `json:"storageClassName,omitempty"`
-
-	// Capacity defines the storage capacity
-	// +optional
-	Capacity *StorageCapacity `json:"capacity,omitempty"`
-
-	// Access modes for the persistent volume
-	// +optional
-	// +kubebuilder:validation:MaxItems=4
-	AccessModes []PersistentVolumeAccessMode `json:"accessModes,omitempty"`
-
-	// Host path configuration
-	// +optional
-	HostPath *HostPathVolumeSource `json:"hostPath,omitempty"`
-
-	// Labels for the PersistentVolume
-	// +optional
-	Labels map[string]string `json:"labels,omitempty"`
-}
-
-// PersistentVolumeClaimSpec defines PersistentVolumeClaim configuration
+// PersistentVolumeClaimSpec defines PersistentVolumeClaim configuration.
+// The operator creates only the claim; the cluster's StorageClass provisions the
+// volume behind it.
 type PersistentVolumeClaimSpec struct {
 	// Name of the PersistentVolumeClaim
 	// +optional
@@ -211,12 +181,6 @@ type StorageCapacity struct {
 	Storage string `json:"storage,omitempty"`
 }
 
-// HostPathVolumeSource represents a host path mapped into a pod
-type HostPathVolumeSource struct {
-	// Path of the directory on the host
-	Path string `json:"path"`
-}
-
 // PVCResourceRequirements describes the storage resources required by a PVC
 type PVCResourceRequirements struct {
 	// Requests describes the minimum storage resources required
@@ -238,7 +202,7 @@ type KruizeStatus struct {
 // the operator to deploy the Kruize application.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +operator-sdk:csv:customresourcedefinitions:resources={{Deployment,v1},{Service,v1},{ServiceAccount,v1},{ConfigMap,v1},{PersistentVolume,v1},{PersistentVolumeClaim,v1},{StorageClass,v1}}
+// +operator-sdk:csv:customresourcedefinitions:resources={{Deployment,v1},{Service,v1},{ServiceAccount,v1},{ConfigMap,v1},{PersistentVolumeClaim,v1}}
 type Kruize struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

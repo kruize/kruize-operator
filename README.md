@@ -150,7 +150,31 @@ create a resource, check it for events:
 kubectl describe kruize <name> -n <namespace>
 ```
 
+#### Storage
+
+The operator creates the Kruize database **PersistentVolumeClaim** and nothing else:
+no PersistentVolume and no StorageClass. The cluster's default StorageClass
+provisions the volume, so the cluster needs one — name a different class with
+`spec.persistentVolumeClaim.storageClassName`, and set the size with
+`spec.persistentVolumeClaim.resources.requests.storage` (default `1Gi`).
+
+If the claim cannot be provisioned, the Kruize pods stay Pending and the operator
+records a `PersistentVolumeClaimPending` warning on the resource:
+
+```sh
+kubectl describe kruize <name> -n <namespace>
+kubectl get storageclass          # expect one marked (default)
+```
+
 #### Upgrade note
+
+An earlier release created a `manual` StorageClass and a hostPath
+PersistentVolume for the database. Neither is created or deleted any more, and
+`spec.persistentVolume` has been removed from the resource — a resource that still
+sets it is rejected by the API server. Existing installs keep their bound claim;
+only a fresh install uses the cluster's provisioner. The leftover `manual`
+StorageClass and `kruize-db-pv-volume`/`kruize-db-pv` PersistentVolume can be
+deleted by hand once nothing is bound to them.
 
 If an earlier release deployed Kruize from a resource whose namespace (or
 `spec.namespace`) was not the operator's, that resource is no longer reconciled.

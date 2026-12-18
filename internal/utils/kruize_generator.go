@@ -11,7 +11,6 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
-	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -340,92 +339,29 @@ func (g *KruizeResourceGenerator) getDBVolumesKubernetes() []corev1.Volume {
 	return defaultVolumes
 }
 
-// ensurePVAndPVCStorageConsistency validates and logs if PVC storage size is greater than PV storage size.
-func ensurePVAndPVCStorageConsistency(pvStorageSize, pvcStorageSize string, ctx context.Context) (string, string, error) {
-	logger := log.FromContext(ctx)
+// getPVCConfig returns the Kruize DB claim's storage size, storage class and
+// access modes. An empty storage class means the field is left off the claim, so
+// the cluster's default StorageClass provisions the volume - the operator does not
+// create PersistentVolumes itself.
+func (g *KruizeResourceGenerator) getPVCConfig() (storageSize, storageClassName string, accessModes []corev1.PersistentVolumeAccessMode) {
+	storageSize = constants.DefaultPVCStorageSize
+	accessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
 
-	pvQty, err := resource.ParseQuantity(pvStorageSize)
-	if err != nil {
-		return pvStorageSize, pvcStorageSize, fmt.Errorf("failed to parse PV storage size %q: %w", pvStorageSize, err)
+	if g.KruizeSpec == nil || g.KruizeSpec.PersistentVolumeClaim == nil {
+		return storageSize, "", accessModes
 	}
 
-	pvcQty, err := resource.ParseQuantity(pvcStorageSize)
-	if err != nil {
-		return pvStorageSize, pvcStorageSize, fmt.Errorf("failed to parse PVC storage size %q: %w", pvcStorageSize, err)
+	pvc := g.KruizeSpec.PersistentVolumeClaim
+	if pvc.Resources != nil && pvc.Resources.Requests != nil && pvc.Resources.Requests.Storage != "" {
+		storageSize = pvc.Resources.Requests.Storage
 	}
-
-	// If PVC > PV, surface the potential bind-time failure.
-	if pvcQty.Cmp(pvQty) == 1 {
-		logger.Info("PVC storage request is greater than PV storage; PVC may fail to bind",
-			"pvcStorageSize", pvcStorageSize,
-			"pvStorageSize", pvStorageSize)
-	}
-
-	return pvStorageSize, pvcStorageSize, nil
-}
-
-// getPVConfigWithDefaults is a shared helper that returns PV configuration with injected defaults
-func (g *KruizeResourceGenerator) getPVConfigWithDefaults(
-	defaultPVStorageSize, defaultStorageClassName, defaultHostPath string,
-	defaultAccessModes []corev1.PersistentVolumeAccessMode,
-) (pvStorageSize, pvcStorageSize, storageClassName, hostPath string, accessModes []corev1.PersistentVolumeAccessMode) {
-	pvStorageSize = defaultPVStorageSize
-	pvcStorageSize = defaultPVStorageSize
-	storageClassName = defaultStorageClassName
-	hostPath = defaultHostPath
-	accessModes = defaultAccessModes
-
-	if g.KruizeSpec != nil {
-		// Get PV configuration
-		if g.KruizeSpec.PersistentVolume != nil {
-			pv := g.KruizeSpec.PersistentVolume
-			if pv.Capacity != nil && pv.Capacity.Storage != "" {
-				pvStorageSize = pv.Capacity.Storage
-			}
-			storageClassName = g.getResourceValue(pv.StorageClassName, storageClassName)
-			if pv.HostPath != nil && pv.HostPath.Path != "" {
-				hostPath = pv.HostPath.Path
-			}
-			if len(pv.AccessModes) > 0 {
-				accessModes = []corev1.PersistentVolumeAccessMode{}
-				for _, mode := range pv.AccessModes {
-					accessModes = append(accessModes, corev1.PersistentVolumeAccessMode(mode))
-				}
-			}
-		}
-
-		// Get PVC configuration
-		if g.KruizeSpec.PersistentVolumeClaim != nil {
-			pvc := g.KruizeSpec.PersistentVolumeClaim
-			if pvc.Resources != nil && pvc.Resources.Requests != nil && pvc.Resources.Requests.Storage != "" {
-				pvcStorageSize = pvc.Resources.Requests.Storage
-			} else {
-				pvcStorageSize = pvStorageSize
-			}
-		} else {
-			pvcStorageSize = pvStorageSize
+	if len(pvc.AccessModes) > 0 {
+		accessModes = make([]corev1.PersistentVolumeAccessMode, 0, len(pvc.AccessModes))
+		for _, mode := range pvc.AccessModes {
+			accessModes = append(accessModes, corev1.PersistentVolumeAccessMode(mode))
 		}
 	}
-
-	// Validate PV/PVC storage consistency and log warnings if misconfigured
-	pvStorageSize, pvcStorageSize, err := ensurePVAndPVCStorageConsistency(pvStorageSize, pvcStorageSize, g.Ctx)
-	if err != nil {
-		logger := log.FromContext(g.Ctx)
-		logger.Info("Failed to validate PV/PVC storage consistency; continuing with provided values",
-			"error", err.Error(),
-			"pvStorageSize", pvStorageSize,
-			"pvcStorageSize", pvcStorageSize)
-	}
-
-	return pvStorageSize, pvcStorageSize, storageClassName, hostPath, accessModes
-}
-
-// getPVName returns the PV name from spec or default
-func (g *KruizeResourceGenerator) getPVName(defaultName string) string {
-	if g.KruizeSpec != nil && g.KruizeSpec.PersistentVolume != nil && g.KruizeSpec.PersistentVolume.Name != "" {
-		return g.KruizeSpec.PersistentVolume.Name
-	}
-	return defaultName
+	return storageSize, pvc.StorageClassName, accessModes
 }
 
 // getPVCName returns the PVC name from spec or default
@@ -436,14 +372,6 @@ func (g *KruizeResourceGenerator) getPVCName(defaultName string) string {
 	return defaultName
 }
 
-// getPVLabels returns the PV labels from spec or default
-func (g *KruizeResourceGenerator) getPVLabels(defaultLabels map[string]string) map[string]string {
-	if g.KruizeSpec != nil && g.KruizeSpec.PersistentVolume != nil && len(g.KruizeSpec.PersistentVolume.Labels) > 0 {
-		return g.KruizeSpec.PersistentVolume.Labels
-	}
-	return defaultLabels
-}
-
 // getPVCLabels returns the PVC labels from spec or default
 func (g *KruizeResourceGenerator) getPVCLabels(defaultLabels map[string]string) map[string]string {
 	if g.KruizeSpec != nil && g.KruizeSpec.PersistentVolumeClaim != nil && len(g.KruizeSpec.PersistentVolumeClaim.Labels) > 0 {
@@ -452,24 +380,35 @@ func (g *KruizeResourceGenerator) getPVCLabels(defaultLabels map[string]string) 
 	return defaultLabels
 }
 
-// getPVConfig returns PV configuration with defaults for OpenShift
-func (g *KruizeResourceGenerator) getPVConfig() (pvStorageSize, pvcStorageSize, storageClassName, hostPath string, accessModes []corev1.PersistentVolumeAccessMode) {
-	return g.getPVConfigWithDefaults(
-		constants.DefaultOpenShiftPVStorageSize,
-		constants.DefaultOpenShiftStorageClassName,
-		constants.DefaultOpenShiftHostPath,
-		[]corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany},
-	)
-}
+// dbPersistentVolumeClaim builds the Kruize DB claim under the given default name.
+func (g *KruizeResourceGenerator) dbPersistentVolumeClaim(defaultName string) *corev1.PersistentVolumeClaim {
+	storageSize, storageClassName, accessModes := g.getPVCConfig()
 
-// getPVConfigKubernetes returns PV configuration with defaults for Kubernetes/Kind/Minikube
-func (g *KruizeResourceGenerator) getPVConfigKubernetes() (pvStorageSize, pvcStorageSize, storageClassName, hostPath string, accessModes []corev1.PersistentVolumeAccessMode) {
-	return g.getPVConfigWithDefaults(
-		constants.DefaultKubernetesPVStorageSize,
-		constants.DefaultKubernetesStorageClassName,
-		constants.DefaultKubernetesHostPath,
-		[]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-	)
+	spec := corev1.PersistentVolumeClaimSpec{
+		AccessModes: accessModes,
+		Resources: corev1.VolumeResourceRequirements{
+			Requests: corev1.ResourceList{
+				corev1.ResourceStorage: g.parseResourceQuantity(storageSize, constants.DefaultPVCStorageSize),
+			},
+		},
+	}
+	// Left unset on purpose when empty: that is what selects the cluster default.
+	if storageClassName != "" {
+		spec.StorageClassName = &storageClassName
+	}
+
+	return &corev1.PersistentVolumeClaim{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: "v1",
+			Kind:       "PersistentVolumeClaim",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      g.getPVCName(defaultName),
+			Namespace: g.Namespace,
+			Labels:    g.getPVCLabels(map[string]string{"app": "kruize-db"}),
+		},
+		Spec: spec,
+	}
 }
 
 // ClusterScopedResources generates all cluster-scoped resources for Kruize.
@@ -480,10 +419,7 @@ func (g *KruizeResourceGenerator) getPVConfigKubernetes() (pvStorageSize, pvcSto
 // config/rbac-kruize/, so a Kruize CR can no longer cause cluster-scoped RBAC
 // to be created (CVE-2026-133354).
 func (g *KruizeResourceGenerator) ClusterScopedResources() []client.Object {
-	return []client.Object{
-		g.ManualStorageClass(),
-		g.kruizeDBPersistentVolume(),
-	}
+	return []client.Object{}
 }
 
 // CoreNamespacedResources generates core Kruize resources (DB, Kruize, UI) without optimizer.
@@ -558,87 +494,9 @@ func (g *KruizeResourceGenerator) generateRoute(name, serviceName, targetPort st
 	}
 }
 
-// ManualStorageClass generates the manual StorageClass
-// This StorageClass uses no provisioner and retains volumes
-func (g *KruizeResourceGenerator) ManualStorageClass() *storagev1.StorageClass {
-	reclaimPolicy := corev1.PersistentVolumeReclaimRetain
-	volumeBindingMode := storagev1.VolumeBindingImmediate
-
-	return &storagev1.StorageClass{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "storage.k8s.io/v1",
-			Kind:       "StorageClass",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "manual",
-		},
-		Provisioner:       "kubernetes.io/no-provisioner",
-		ReclaimPolicy:     &reclaimPolicy,
-		VolumeBindingMode: &volumeBindingMode,
-	}
-}
-
-// kruizeDBPersistentVolume generates the PersistentVolume for the Kruize database.
-// Note: PersistentVolumes are cluster-scoped resources.
-func (g *KruizeResourceGenerator) kruizeDBPersistentVolume() *corev1.PersistentVolume {
-	pvStorageSize, _, storageClassName, hostPath, accessModes := g.getPVConfig()
-	pvName := g.getPVName("kruize-db-pv-volume")
-	labels := g.getPVLabels(map[string]string{
-		"type": "local",
-		"app":  "kruize-db",
-	})
-
-	return &corev1.PersistentVolume{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "PersistentVolume",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   pvName,
-			Labels: labels,
-		},
-		Spec: corev1.PersistentVolumeSpec{
-			StorageClassName: storageClassName,
-			Capacity: corev1.ResourceList{
-				corev1.ResourceStorage: g.parseResourceQuantity(pvStorageSize, constants.DefaultOpenShiftPVStorageSize),
-			},
-			AccessModes: accessModes,
-			// The HostPath must be nested inside the PersistentVolumeSource struct.
-			PersistentVolumeSource: corev1.PersistentVolumeSource{
-				HostPath: &corev1.HostPathVolumeSource{
-					Path: hostPath,
-				},
-			},
-		},
-	}
-}
-
 // kruizeDBPersistentVolumeClaim generates the PersistentVolumeClaim for the Kruize database.
 func (g *KruizeResourceGenerator) kruizeDBPersistentVolumeClaim() *corev1.PersistentVolumeClaim {
-	_, pvcStorageSize, storageClassName, _, accessModes := g.getPVConfig()
-	pvcName := g.getPVCName("kruize-db-pv-claim")
-	labels := g.getPVCLabels(map[string]string{"app": "kruize-db"})
-
-	return &corev1.PersistentVolumeClaim{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "PersistentVolumeClaim",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      pvcName,
-			Namespace: g.Namespace,
-			Labels:    labels,
-		},
-		Spec: corev1.PersistentVolumeClaimSpec{
-			StorageClassName: &storageClassName,
-			AccessModes:      accessModes,
-			Resources: corev1.VolumeResourceRequirements{
-				Requests: corev1.ResourceList{
-					corev1.ResourceStorage: g.parseResourceQuantity(pvcStorageSize, constants.DefaultOpenShiftPVStorageSize),
-				},
-			},
-		},
-	}
+	return g.dbPersistentVolumeClaim("kruize-db-pv-claim")
 }
 
 // kruizeConfigMap generates the main ConfigMap for Kruize.
@@ -1238,75 +1096,9 @@ func (g *KruizeResourceGenerator) kruizeUINginxService() *corev1.Service {
 // Kind/Minikube Resources (from minikube/kind YAML)
 // ============================================================================
 
-// kruizeDBPersistentVolumeKubernetes generates PV for Kind/Minikube/Kubernetes (different from OpenShift)
-func (g *KruizeResourceGenerator) kruizeDBPersistentVolumeKubernetes() *corev1.PersistentVolume {
-	pvStorageSize, _, storageClassName, hostPath, accessModes := g.getPVConfigKubernetes()
-	pvName := g.getPVName("kruize-db-pv")
-	labels := g.getPVLabels(map[string]string{"app": "kruize-db"})
-
-	pvSpec := corev1.PersistentVolumeSpec{
-		Capacity: corev1.ResourceList{
-			corev1.ResourceStorage: g.parseResourceQuantity(pvStorageSize, constants.DefaultKubernetesPVStorageSize),
-		},
-		AccessModes:                   accessModes,
-		PersistentVolumeReclaimPolicy: corev1.PersistentVolumeReclaimRetain,
-		PersistentVolumeSource: corev1.PersistentVolumeSource{
-			HostPath: &corev1.HostPathVolumeSource{
-				Path: hostPath,
-			},
-		},
-	}
-
-	// Only set StorageClassName if it's not empty
-	if storageClassName != "" {
-		pvSpec.StorageClassName = storageClassName
-	}
-
-	return &corev1.PersistentVolume{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "PersistentVolume",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:   pvName,
-			Labels: labels,
-		},
-		Spec: pvSpec,
-	}
-}
-
 // kruizeDBPersistentVolumeClaimKubernetes generates PVC for Kind/Minikube/Kubernetes
 func (g *KruizeResourceGenerator) kruizeDBPersistentVolumeClaimKubernetes() *corev1.PersistentVolumeClaim {
-	_, pvcStorageSize, storageClassName, _, accessModes := g.getPVConfigKubernetes()
-	pvcName := g.getPVCName("kruize-db-pvc")
-	labels := g.getPVCLabels(map[string]string{"app": "kruize-db"})
-
-	pvcSpec := corev1.PersistentVolumeClaimSpec{
-		AccessModes: accessModes,
-		Resources: corev1.VolumeResourceRequirements{
-			Requests: corev1.ResourceList{
-				corev1.ResourceStorage: g.parseResourceQuantity(pvcStorageSize, constants.DefaultKubernetesPVStorageSize),
-			},
-		},
-	}
-
-	// Only set StorageClassName if it's not empty
-	if storageClassName != "" {
-		pvcSpec.StorageClassName = &storageClassName
-	}
-
-	return &corev1.PersistentVolumeClaim{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "PersistentVolumeClaim",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      pvcName,
-			Namespace: g.Namespace,
-			Labels:    labels,
-		},
-		Spec: pvcSpec,
-	}
+	return g.dbPersistentVolumeClaim("kruize-db-pvc")
 }
 
 // kruizeDBDeploymentKubernetes generates DB deployment for Kind/Minikube with init container
@@ -1762,9 +1554,7 @@ func (g *KruizeResourceGenerator) kruizeToPrometheusNetworkPolicy() *networkingv
 // KubernetesClusterScopedResources returns cluster-scoped resources for Kind/Minikube/Kubernetes.
 // As with ClusterScopedResources, the operand's RBAC is static (config/rbac-kruize/).
 func (g *KruizeResourceGenerator) KubernetesClusterScopedResources() []client.Object {
-	return []client.Object{
-		g.kruizeDBPersistentVolumeKubernetes(),
-	}
+	return []client.Object{}
 }
 
 // CoreKubernetesNamespacedResources returns core Kruize resources for Kubernetes without optimizer.

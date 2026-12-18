@@ -94,13 +94,12 @@ func (r *KruizeReconciler) event(obj runtime.Object, reason, message string) {
 //+kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list;watch;create
-// Cluster-scoped resources: delete required (cannot use OwnerReferences)
-//+kubebuilder:rbac:groups="",resources=persistentvolumes,verbs=get;list;watch;create;delete
-//+kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;create;list;watch;delete
-// NOTE: no serviceaccounts, roles, rolebindings, clusterroles or
-// clusterrolebindings verbs. The operand's identity and RBAC ship as static
-// bundle objects (config/rbac-kruize/), so the controller can mint neither
-// namespaced nor cluster-wide grants (CVE-2026-133354).
+// NOTE: no cluster-scoped verbs at all. The operand's identity and RBAC ship as
+// static bundle objects (config/rbac-kruize/), so the controller can mint
+// neither namespaced nor cluster-wide grants; and storage is the cluster's to
+// provision, so the only storage object the operator creates is the namespaced
+// PersistentVolumeClaim above - no PersistentVolume, no StorageClass
+// (CVE-2026-133354). Everything it does create carries an owner reference.
 // Read-only permissions
 //+kubebuilder:rbac:groups=inference.redhat.com,resources=instaslices,verbs=get;list;watch
 //+kubebuilder:rbac:groups=extensions,resources=ingresses,verbs=get;list;watch
@@ -251,11 +250,43 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	err = r.waitForKruizePods(ctx, targetNamespace, 5*time.Minute)
 	if err != nil {
 		logger.Error(err, "Kruize pods not ready yet")
+		r.reportPendingPVCs(ctx, kruize, targetNamespace)
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, err
 	}
 
 	logger.Info("All Kruize pods are ready!", "namespace", targetNamespace)
 	return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
+}
+
+// reportPendingPVCs surfaces an unbound claim on the CR. The operator creates the
+// claim but not the volume behind it, so on a cluster with no default StorageClass
+// the claim stays Pending forever and the pods never start. Without this the only
+// symptom is a pod-readiness timeout that names nothing.
+func (r *KruizeReconciler) reportPendingPVCs(ctx context.Context, kruize *kruizev1alpha1.Kruize, namespace string) {
+	logger := log.FromContext(ctx)
+
+	// Everything in the operand namespace is ours, so no label filter: a claim
+	// renamed through spec.persistentVolumeClaim.name still gets reported.
+	pvcs := &corev1.PersistentVolumeClaimList{}
+	if err := r.List(ctx, pvcs, client.InNamespace(namespace)); err != nil {
+		logger.Error(err, "Failed to list PersistentVolumeClaims", "namespace", namespace)
+		return
+	}
+
+	for i := range pvcs.Items {
+		pvc := &pvcs.Items[i]
+		if pvc.Status.Phase != corev1.ClaimPending {
+			continue
+		}
+		provisioner := "the cluster's default StorageClass"
+		if pvc.Spec.StorageClassName != nil && *pvc.Spec.StorageClassName != "" {
+			provisioner = fmt.Sprintf("StorageClass %q", *pvc.Spec.StorageClassName)
+		}
+		msg := fmt.Sprintf("PersistentVolumeClaim %q is still Pending - %s has not provisioned a volume. Kruize cannot start until it binds.",
+			pvc.Name, provisioner)
+		logger.Info(msg)
+		r.event(kruize, "PersistentVolumeClaimPending", msg)
+	}
 }
 
 // finalizeKruize cleans up all resources created by the operator

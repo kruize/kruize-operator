@@ -37,24 +37,10 @@ const (
 	DefaultKruizeMemoryLimit = "768Mi"
 )
 
-// OpenShift PV/PVC defaults
+// PVC defaults. The operator creates only the claim - no PersistentVolume and no
+// StorageClass - so the storage class is left unset and the cluster's default
+// provisions the volume. Admins override both via spec.persistentVolumeClaim.
 const (
-	// DefaultOpenShiftPVStorageSize is the default PV storage size for OpenShift
-	DefaultOpenShiftPVStorageSize = "500Mi"
-	// DefaultOpenShiftStorageClassName is the default storage class for OpenShift
-	DefaultOpenShiftStorageClassName = "manual"
-	// DefaultOpenShiftHostPath is the default host path for OpenShift PV
-	DefaultOpenShiftHostPath = "/mnt/data"
-)
-
-// Kubernetes/Minikube/Kind PV/PVC defaults
-const (
-	// DefaultKubernetesPVStorageSize is the default PV storage size for Kubernetes/Minikube/Kind
-	DefaultKubernetesPVStorageSize = "1Gi"
-	// DefaultKubernetesStorageClassName is the default storage class for Kubernetes/Minikube/Kind
-	// Empty string causes the storageClassName field to be omitted from PV/PVC specs,
-	// allowing Kubernetes to use the cluster's default StorageClass if one is configured.
-	DefaultKubernetesStorageClassName = ""
-	// DefaultKubernetesHostPath is the default host path for Kubernetes PV
-	DefaultKubernetesHostPath = "/data/postgres"
+	// DefaultPVCStorageSize is the storage requested for the Kruize DB claim
+	DefaultPVCStorageSize = "1Gi"
 )

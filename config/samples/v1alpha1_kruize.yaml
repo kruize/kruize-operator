@@ -15,29 +15,15 @@ spec:
   
   # Optional: Resource configuration for Kruize components
   # If not specified, default values will be used
-  # Persistent Volume configuration
-  persistentVolume:
-    name: "kruize-db-pv-volume"
-    storageClassName: "manual"
-    capacity:
-      storage: "500Mi"
-    accessModes:
-      - "ReadWriteMany"
-    hostPath:
-      path: "/mnt/data"
-    labels:
-      type: "local"
-      app: "kruize-db"
-  
-  # Persistent Volume Claim configuration
+  # Persistent Volume Claim configuration. The operator creates only the claim;
+  # leave storageClassName out to use the cluster's default StorageClass.
   persistentVolumeClaim:
     name: "kruize-db-pv-claim"
-    storageClassName: "manual"
     accessModes:
-      - "ReadWriteMany"
+      - "ReadWriteOnce"
     resources:
       requests:
-        storage: "500Mi"
+        storage: "1Gi"
     labels:
       app: "kruize-db"
   

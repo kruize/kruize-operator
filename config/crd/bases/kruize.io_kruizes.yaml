@@ -151,50 +151,6 @@ spec:
                 x-kubernetes-validations:
                 - message: namespace is immutable
                   rule: self == oldSelf
-              persistentVolume:
-                description: Persistent Volume configuration
-                properties:
-                  accessModes:
-                    description: Access modes for the persistent volume
-                    items:
-                      description: PersistentVolumeAccessMode defines the access mode
-                        for persistent volumes
-                      enum:
-                      - ReadWriteOnce
-                      - ReadOnlyMany
-                      - ReadWriteMany
-                      - ReadWriteOncePod
-                      type: string
-                    maxItems: 4
-                    type: array
-                  capacity:
-                    description: Capacity defines the storage capacity
-                    properties:
-                      storage:
-                        description: Storage size (e.g., "500Mi", "1Gi")
-                        type: string
-                    type: object
-                  hostPath:
-                    description: Host path configuration
-                    properties:
-                      path:
-                        description: Path of the directory on the host
-                        type: string
-                    required:
-                    - path
-                    type: object
-                  labels:
-                    additionalProperties:
-                      type: string
-                    description: Labels for the PersistentVolume
-                    type: object
-                  name:
-                    description: Name of the PersistentVolume
-                    type: string
-                  storageClassName:
-                    description: Storage class name
-                    type: string
-                type: object
               persistentVolumeClaim:
                 description: Persistent Volume Claim configuration
                 properties:

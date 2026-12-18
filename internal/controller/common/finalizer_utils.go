@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -95,6 +96,14 @@ func RemoveFinalizer(ctx context.Context, c client.Client, obj client.Object, fi
 
 	err := c.Patch(ctx, obj, patch)
 	if err != nil {
+		// The object going away is the outcome this call exists to allow, so a
+		// 404 is success, not an error to retry: without this, a CR deleted
+		// between the read and the patch fails the reconcile for nothing.
+		if errors.IsNotFound(err) {
+			log.V(1).Info("object already gone, nothing to remove the finalizer from",
+				"namespace", obj.GetNamespace(), "name", obj.GetName())
+			return nil
+		}
 		log.Error(err, "failed to remove finalizer from object", "namespace", obj.GetNamespace(),
 			"name", obj.GetName())
 		return fmt.Errorf("failed to remove finalizer from object: %w", err)

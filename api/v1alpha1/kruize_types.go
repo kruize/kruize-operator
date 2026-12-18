@@ -224,11 +224,13 @@ type PVCResourceRequirements struct {
 	Requests *StorageCapacity `json:"requests,omitempty"`
 }
 
-// KruizeStatus defines the observed state of Kruize
+// KruizeStatus defines the observed state of Kruize.
+//
+// Empty for now: the operator reports what it did through events on the
+// resource (kubectl describe kruize). The scaffolded "nodes" field was never
+// written by anything, so it was removed rather than left advertising a value
+// that is always absent.
 type KruizeStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	Nodes []string `json:"nodes"`
 }
 
 // Kruize contains configuration options for controlling the deployment of the Kruize

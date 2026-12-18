@@ -243,7 +243,7 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{RequeueAfter: time.Minute}, err
 	}
 
-	fmt.Println("Deployment initiated, waiting for pods to be ready")
+	logger.Info("Deployment initiated, waiting for pods to be ready")
 
 	var targetNamespace = kruize.Spec.Namespace
 
@@ -532,6 +532,11 @@ func deployable(kruize *kruizev1alpha1.Kruize) bool {
 // that is some CR other than the one given, and "" when the given CR is the
 // owner. The oldest live, deployable CR wins; names break the tie, since
 // creation timestamps only have second granularity.
+//
+// TODO: this lists every Kruize in the namespace on each reconcile. That is
+// fine while only the operator's own namespace is reconciled and one CR is
+// honoured there; if the operator ever watches many namespaces, add a field
+// index (mgr.GetFieldIndexer()) and query it instead of listing.
 func (r *KruizeReconciler) activeKruize(ctx context.Context, kruize *kruizev1alpha1.Kruize) (string, error) {
 	list := &kruizev1alpha1.KruizeList{}
 	if err := r.List(ctx, list, client.InNamespace(kruize.Namespace)); err != nil {
@@ -726,7 +731,7 @@ func (r *KruizeReconciler) reconcileNamespacedResource(ctx context.Context, owne
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *KruizeReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	fmt.Println("Setting up the controller with the Manager")
+	mgr.GetLogger().Info("Setting up the Kruize controller with the Manager")
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kruizev1alpha1.Kruize{}).
 		Complete(r)

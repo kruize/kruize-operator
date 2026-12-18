@@ -149,8 +149,14 @@ spec:
                     type: array
                 type: object
               namespace:
-                description: Target namespace for Kruize deployment
+                description: |-
+                  Namespace Kruize is deployed into. It must equal the namespace of this
+                  Kruize resource, which must in turn be the operator's own namespace:
+                  Kruize is only ever deployed alongside the operator. Immutable.
                 type: string
+                x-kubernetes-validations:
+                - message: namespace is immutable
+                  rule: self == oldSelf
               optimizer_image:
                 description: Container image for Kruize Optimizer
                 type: string
@@ -245,17 +251,13 @@ spec:
             - namespace
             type: object
           status:
-            description: KruizeStatus defines the observed state of Kruize
-            properties:
-              nodes:
-                description: |-
-                  INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-                  Important: Run "make" to regenerate code after modifying this file
-                items:
-                  type: string
-                type: array
-            required:
-            - nodes
+            description: |-
+              KruizeStatus defines the observed state of Kruize.
+
+              Empty for now: the operator reports what it did through events on the
+              resource (kubectl describe kruize). The scaffolded "nodes" field was never
+              written by anything, so it was removed rather than left advertising a value
+              that is always absent.
             type: object
         type: object
     served: true

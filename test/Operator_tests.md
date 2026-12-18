@@ -122,8 +122,10 @@ go test ./internal/controller/... -v -ginkgo.p
 **Purpose**: Verify correct behavior for different cluster types
 
 **Cluster Types**:
-- **OpenShift**: Uses Routes, kruize-sa ServiceAccount
-- **Kubernetes (kind/minikube)**: default ServiceAccount
+- **OpenShift**: Uses Routes; kruize-sa ServiceAccount plus the OpenShift-only
+  bindings (cluster-monitoring-view, anyuid SCC)
+- **Kubernetes (kind/minikube)**: same kruize-sa ServiceAccount, without the
+  OpenShift-only bindings
 
 ### 3. Pod Specification Tests
 

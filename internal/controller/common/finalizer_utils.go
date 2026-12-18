@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -55,8 +56,11 @@ func AddFinalizer(ctx context.Context, c client.Client, obj client.Object, final
 
 	log.Info("adding finalizer to object", "namespace", obj.GetNamespace(), "name", obj.GetName(), "finalizer", finalizer)
 
-	// Create a patch to add the finalizer
-	patch := client.MergeFrom(obj.DeepCopyObject().(client.Object))
+	// Create a patch to add the finalizer. A merge patch replaces the whole
+	// finalizer list, so the optimistic lock is required: without it a finalizer
+	// another controller added since our read would be silently dropped. On
+	// conflict the reconcile just retries with a fresh read.
+	patch := client.MergeFromWithOptions(obj.DeepCopyObject().(client.Object), client.MergeFromWithOptimisticLock{})
 	controllerutil.AddFinalizer(obj, finalizer)
 
 	err := c.Patch(ctx, obj, patch)
@@ -84,12 +88,22 @@ func RemoveFinalizer(ctx context.Context, c client.Client, obj client.Object, fi
 
 	log.Info("removing finalizer from object", "namespace", obj.GetNamespace(), "name", obj.GetName(), "finalizer", finalizer)
 
-	// Create a patch to remove the finalizer
-	patch := client.MergeFrom(obj.DeepCopyObject().(client.Object))
+	// Create a patch to remove the finalizer. Optimistic lock for the same
+	// reason as AddFinalizer: the merge patch carries the full list, so a
+	// concurrent change must lose the write rather than clobber it.
+	patch := client.MergeFromWithOptions(obj.DeepCopyObject().(client.Object), client.MergeFromWithOptimisticLock{})
 	controllerutil.RemoveFinalizer(obj, finalizer)
 
 	err := c.Patch(ctx, obj, patch)
 	if err != nil {
+		// The object going away is the outcome this call exists to allow, so a
+		// 404 is success, not an error to retry: without this, a CR deleted
+		// between the read and the patch fails the reconcile for nothing.
+		if errors.IsNotFound(err) {
+			log.V(1).Info("object already gone, nothing to remove the finalizer from",
+				"namespace", obj.GetNamespace(), "name", obj.GetName())
+			return nil
+		}
 		log.Error(err, "failed to remove finalizer from object", "namespace", obj.GetNamespace(),
 			"name", obj.GetName())
 		return fmt.Errorf("failed to remove finalizer from object: %w", err)

@@ -67,8 +67,15 @@ Or add it to the operator deployment after installation by editing the deploymen
 kubectl set env deployment/kruize-operator -n <namespace> FINALIZER_TIMEOUT_SECONDS=60
 ```
 
+**What finalization actually deletes:** namespace-scoped resources carry owner
+references, so Kubernetes garbage-collects them. The finalizer only deletes what
+cannot hold an owner reference — the Kruize DB PersistentVolume and the `manual`
+StorageClass. A PersistentVolume whose reclaim policy makes the backing storage
+release slowly is the usual reason the default 30s is not enough; cleanup that
+times out is retried on the next reconcile, so a CR is not left stuck.
+
 **When to adjust the timeout:**
-- Increase if you have many cluster-scoped resources that take longer to clean up
+- Increase if PersistentVolume deletion is slow on your storage backend
 - Increase if you experience network latency issues
 - Decrease for faster failure detection in development environments
 

@@ -3,6 +3,8 @@
 resources:
 - bases/kruize-operator.clusterserviceversion.yaml
 - ../default
+# Operand RBAC: the bundle targets OpenShift.
+- ../rbac-kruize/openshift
 - ../samples
 - ../scorecard
 

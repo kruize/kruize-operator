@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -48,6 +49,10 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
+
+// duplicateRequeueInterval is how often a CR that lost the one-per-namespace
+// race is re-checked, so it takes over if the active CR is deleted.
+const duplicateRequeueInterval = time.Minute
 
 // KruizeReconciler reconciles a Kruize object
 type KruizeReconciler struct {
@@ -76,7 +81,6 @@ func (r *KruizeReconciler) event(obj runtime.Object, reason, message string) {
 //+kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // Namespace-scoped resources: create only (deletion handled by OwnerReferences)
 //+kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;create
-//+kubebuilder:rbac:groups="",resources=serviceaccounts,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups="",resources=persistentvolumeclaims,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups="",resources=services,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create
@@ -87,16 +91,16 @@ func (r *KruizeReconciler) event(obj runtime.Object, reason, message string) {
 //+kubebuilder:rbac:groups=batch,resources=cronjobs,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=apps,resources=daemonsets,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=batch,resources=jobs,verbs=get;list
-//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles,verbs=get;create
-//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=rolebindings,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list;watch;create
 // Cluster-scoped resources: delete required (cannot use OwnerReferences)
 //+kubebuilder:rbac:groups="",resources=persistentvolumes,verbs=get;list;watch;create;delete
-//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterroles,verbs=get;list;watch;create;delete
-//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=clusterrolebindings,verbs=get;list;watch;create;delete
 //+kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;create;list;watch;delete
+// NOTE: no serviceaccounts, roles, rolebindings, clusterroles or
+// clusterrolebindings verbs. The operand's identity and RBAC ship as static
+// bundle objects (config/rbac-kruize/), so the controller can mint neither
+// namespaced nor cluster-wide grants (CVE-2026-133354).
 // Read-only permissions
 //+kubebuilder:rbac:groups=inference.redhat.com,resources=instaslices,verbs=get;list;watch
 //+kubebuilder:rbac:groups=extensions,resources=ingresses,verbs=get;list;watch
@@ -170,6 +174,34 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, reconcile.TerminalError(err)
 	}
 
+	// Only one Kruize CR is honoured per namespace. Every CR generates the same
+	// fixed resource names, so a second one would adopt the first's deployment,
+	// and deleting it would take the first's PV and StorageClass with it. Oldest
+	// deployable CR wins; a loser is stripped of its finalizer so it can never
+	// run cleanup against the shared resources. This runs on the deletion path
+	// too: a loser owns nothing, so finalizing it would delete the active
+	// installation's cluster-scoped resources, which share its fixed names.
+	active, err := r.activeKruize(ctx, kruize)
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+	if active != "" {
+		if err := common.RemoveFinalizer(ctx, r.Client, kruize, kruizev1alpha1.KruizeFinalizer); err != nil {
+			return ctrl.Result{}, err
+		}
+		if common.IsBeingDeleted(kruize) {
+			return ctrl.Result{}, nil
+		}
+		msg := fmt.Sprintf("Kruize %q is already active in namespace %q; only one Kruize resource is supported per namespace",
+			active, req.Namespace)
+		logger.Info("Ignoring duplicate Kruize", "active", active)
+		r.event(kruize, "DuplicateKruize", msg)
+		// Deliberately not a TerminalError: the active CR can go away at any
+		// time, and this one must then take over on its own rather than wait
+		// for an edit or an operator restart.
+		return ctrl.Result{RequeueAfter: duplicateRequeueInterval}, nil
+	}
+
 	// Validate the rest of the spec before adding a finalizer, so invalid
 	// configurations are rejected immediately.
 	if !common.IsBeingDeleted(kruize) {
@@ -211,7 +243,7 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{RequeueAfter: time.Minute}, err
 	}
 
-	fmt.Println("Deployment initiated, waiting for pods to be ready")
+	logger.Info("Deployment initiated, waiting for pods to be ready")
 
 	var targetNamespace = kruize.Spec.Namespace
 
@@ -402,8 +434,8 @@ func (r *KruizeReconciler) waitForKruizePods(ctx context.Context, namespace stri
 				continue
 			}
 
-			logger.Info("Pod status check", "ready", readyPods, "total", totalPods, "namespace", namespace)
-			fmt.Printf("Pod status: %v\n", podStatus)
+			logger.Info("Pod status check", "ready", readyPods, "total", totalPods,
+				"namespace", namespace, "pods", podStatus)
 
 			// Check if we have all required pods running (kruize, kruize-ui-nginx, kruize-db, kruize-optimizer)
 			if readyPods >= 4 && totalPods >= 4 {
@@ -417,6 +449,9 @@ func (r *KruizeReconciler) waitForKruizePods(ctx context.Context, namespace stri
 }
 
 func (r *KruizeReconciler) checkKruizePodsStatus(ctx context.Context, namespace string) (int, int, map[string]string, error) {
+	// Per-pod lines are at V(1): this runs on every tick of the readiness poll.
+	logger := log.FromContext(ctx)
+
 	podList := &corev1.PodList{}
 	err := r.Client.List(ctx, podList, client.InNamespace(namespace))
 	if err != nil {
@@ -440,7 +475,7 @@ func (r *KruizeReconciler) checkKruizePodsStatus(ctx context.Context, namespace 
 	readyCount := 0
 	for _, pod := range kruizePods {
 		podStatus[pod.Name] = string(pod.Status.Phase)
-		fmt.Printf("Pod %s status: %s\n", pod.Name, pod.Status.Phase)
+		logger.V(1).Info("Pod status", "pod", pod.Name, "phase", pod.Status.Phase)
 
 		// Check if pod is ready
 		if pod.Status.Phase == corev1.PodRunning {
@@ -448,7 +483,7 @@ func (r *KruizeReconciler) checkKruizePodsStatus(ctx context.Context, namespace 
 			for _, condition := range pod.Status.Conditions {
 				if condition.Type == corev1.PodReady && condition.Status == corev1.ConditionTrue {
 					readyCount++
-					fmt.Printf("Pod %s is ready\n", pod.Name)
+					logger.V(1).Info("Pod is ready", "pod", pod.Name)
 					break
 				}
 			}
@@ -487,6 +522,87 @@ func (r *KruizeReconciler) deployKruize(ctx context.Context, kruize *kruizev1alp
 	return nil
 }
 
+// deployable reports whether a Kruize CR is one the operator would actually act
+// on. A CR that fails these checks never deploys anything, so it must not be
+// counted as the namespace's owner - otherwise a typo in a first CR locks out
+// every valid one created after it.
+func deployable(kruize *kruizev1alpha1.Kruize) bool {
+	return kruize.Spec.Namespace == kruize.Namespace &&
+		constants.IsValidClusterType(kruize.Spec.Cluster_type)
+}
+
+// activeKruize returns the name of the Kruize CR that owns this namespace when
+// that is some CR other than the one given, and "" when the given CR is the
+// owner. The oldest live, deployable CR wins; names break the tie, since
+// creation timestamps only have second granularity.
+//
+// TODO: this lists every Kruize in the namespace on each reconcile. That is
+// fine while only the operator's own namespace is reconciled and one CR is
+// honoured there; if the operator ever watches many namespaces, add a field
+// index (mgr.GetFieldIndexer()) and query it instead of listing.
+func (r *KruizeReconciler) activeKruize(ctx context.Context, kruize *kruizev1alpha1.Kruize) (string, error) {
+	list := &kruizev1alpha1.KruizeList{}
+	if err := r.List(ctx, list, client.InNamespace(kruize.Namespace)); err != nil {
+		return "", fmt.Errorf("failed to list Kruize resources in %q: %w", kruize.Namespace, err)
+	}
+
+	owner := kruize
+	for i := range list.Items {
+		other := &list.Items[i]
+		if common.IsBeingDeleted(other) || !deployable(other) {
+			continue
+		}
+		if other.CreationTimestamp.Equal(&owner.CreationTimestamp) {
+			if other.Name < owner.Name {
+				owner = other
+			}
+			continue
+		}
+		if other.CreationTimestamp.Before(&owner.CreationTimestamp) {
+			owner = other
+		}
+	}
+
+	if owner.Name == kruize.Name {
+		return "", nil
+	}
+	return owner.Name, nil
+}
+
+// checkOperandRBAC verifies that the static operand RBAC actually binds
+// kruize-sa *in this namespace*.
+//
+// The bundle bakes the ClusterRoleBinding subject namespace at build time
+// (config/default/kustomization.yaml), so installing the operator outside that
+// namespace leaves the operand without its cluster grants. Without this check
+// Kruize comes up and then silently fails to write recommendations; with it the
+// admin gets a named error on the CR. A failure to run the review itself is not
+// fatal - it only means we cannot tell, so deployment proceeds.
+func (r *KruizeReconciler) checkOperandRBAC(ctx context.Context, namespace string) error {
+	logger := log.FromContext(ctx)
+	sar := &authorizationv1.SubjectAccessReview{
+		Spec: authorizationv1.SubjectAccessReviewSpec{
+			User: fmt.Sprintf("system:serviceaccount:%s:%s", namespace, constants.OperandServiceAccount),
+			ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Group:    "autoscaling.k8s.io",
+				Resource: "verticalpodautoscalers",
+				Verb:     "create",
+			},
+		},
+	}
+	if err := r.Create(ctx, sar); err != nil {
+		logger.Error(err, "Could not verify operand RBAC, continuing", "serviceAccount", constants.OperandServiceAccount)
+		return nil
+	}
+	if !sar.Status.Allowed {
+		return fmt.Errorf("service account %q in namespace %q is missing its operand cluster grants "+
+			"(cannot create verticalpodautoscalers): the operand RBAC in this bundle is bound to a fixed "+
+			"namespace, so the operator must be installed in the namespace named by the "+
+			"operatorframework.io/suggested-namespace annotation", constants.OperandServiceAccount, namespace)
+	}
+	return nil
+}
+
 func (r *KruizeReconciler) deployKruizeComponents(ctx context.Context, namespace string, clusterType string, kruize *kruizev1alpha1.Kruize) error {
 
 	logger := log.FromContext(ctx)
@@ -499,6 +615,11 @@ func (r *KruizeReconciler) deployKruizeComponents(ctx context.Context, namespace
 		// TODO: Generate manifests to ensure they're valid
 		logger.Info("All manifests validated successfully in test mode")
 		return nil
+	}
+
+	if err := r.checkOperandRBAC(ctx, namespace); err != nil {
+		r.event(kruize, "OperandRBACMissing", err.Error())
+		return err
 	}
 
 	k8sObjectGenerator := utils.NewKruizeResourceGenerator(
@@ -515,14 +636,11 @@ func (r *KruizeReconciler) deployKruizeComponents(ctx context.Context, namespace
 	var clusterScopedObjects []client.Object
 	var configmap client.Object
 
+	// Note: kruize-sa and the operand's ClusterRoles/ClusterRoleBindings are no
+	// longer created here. They ship as static bundle objects
+	// (config/rbac-kruize/) so that reconciling a CR cannot mint cluster RBAC.
 	if clusterType == constants.ClusterTypeOpenShift {
 		// OpenShift-specific resources
-		kruizeServiceAccount := k8sObjectGenerator.KruizeServiceAccount()
-		if err := r.reconcileClusterResource(ctx, kruizeServiceAccount); err != nil {
-			logger.Error(err, "Failed to reconcile kruize service account")
-			return err
-		}
-
 		clusterScopedObjects = k8sObjectGenerator.ClusterScopedResources()
 		configmap = k8sObjectGenerator.KruizeConfigMap()
 	} else {
@@ -616,7 +734,7 @@ func (r *KruizeReconciler) reconcileNamespacedResource(ctx context.Context, owne
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *KruizeReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	fmt.Println("Setting up the controller with the Manager")
+	mgr.GetLogger().Info("Setting up the Kruize controller with the Manager")
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&kruizev1alpha1.Kruize{}).
 		Complete(r)

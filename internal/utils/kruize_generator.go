@@ -11,7 +11,6 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
-	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -40,7 +39,7 @@ type KruizeResourceGenerator struct {
 }
 
 // NewKruizeResourceGenerator creates a new generator for Kruize resources.
-func NewKruizeResourceGenerator(namespace string, autotuneImage string, autotuneUIImage string,  optimizerImage string, clusterType string, kruizeSpec *kruizev1alpha1.KruizeSpec, ctx context.Context) *KruizeResourceGenerator {
+func NewKruizeResourceGenerator(namespace string, autotuneImage string, autotuneUIImage string, optimizerImage string, clusterType string, kruizeSpec *kruizev1alpha1.KruizeSpec, ctx context.Context) *KruizeResourceGenerator {
 	// If no image is provided from the CR, use a sensible default.
 	// The default can be configured via environment variables:
 	// - DEFAULT_AUTOTUNE_IMAGE: Override the default Autotune image
@@ -85,14 +84,14 @@ func (g *KruizeResourceGenerator) parseResourceQuantity(value, defaultValue stri
 	if err == nil {
 		return quantity
 	}
-	
+
 	// If user value is invalid, log a warning and fall back to the default value
 	logger := log.FromContext(g.Ctx)
 	logger.Info("Invalid resource quantity specified, falling back to default",
 		"provided", value,
 		"default", defaultValue,
 		"error", err.Error())
-	
+
 	// The default values are hardcoded constants, so MustParse is safe here
 	return resource.MustParse(defaultValue)
 }
@@ -101,7 +100,7 @@ func (g *KruizeResourceGenerator) parseResourceQuantity(value, defaultValue stri
 // For minikube/kind, defaults are disabled unless explicitly specified in the CR
 func (g *KruizeResourceGenerator) getDBResources() corev1.ResourceRequirements {
 	// For minikube/kind, only apply resources if explicitly specified in the CR
-	if (g.ClusterType == constants.ClusterTypeMinikube || g.ClusterType == constants.ClusterTypeKind) {
+	if g.ClusterType == constants.ClusterTypeMinikube || g.ClusterType == constants.ClusterTypeKind {
 		if g.KruizeSpec == nil || g.KruizeSpec.KruizeDB == nil || g.KruizeSpec.KruizeDB.Resources == nil {
 			// Return empty resource requirements for minikube/kind when not specified
 			return corev1.ResourceRequirements{}
@@ -109,7 +108,7 @@ func (g *KruizeResourceGenerator) getDBResources() corev1.ResourceRequirements {
 		// For minikube/kind with explicit resources, use only what's specified (no defaults)
 		res := g.KruizeSpec.KruizeDB.Resources
 		requirements := corev1.ResourceRequirements{}
-		
+
 		if res.Requests != nil {
 			if res.Requests.CPU != "" || res.Requests.Memory != "" {
 				requirements.Requests = corev1.ResourceList{}
@@ -169,7 +168,7 @@ func (g *KruizeResourceGenerator) getDBResources() corev1.ResourceRequirements {
 // For minikube/kind, defaults are disabled unless explicitly specified in the CR
 func (g *KruizeResourceGenerator) getKruizeResources() corev1.ResourceRequirements {
 	// For minikube/kind, only apply resources if explicitly specified in the CR
-	if (g.ClusterType == constants.ClusterTypeMinikube || g.ClusterType == constants.ClusterTypeKind) {
+	if g.ClusterType == constants.ClusterTypeMinikube || g.ClusterType == constants.ClusterTypeKind {
 		if g.KruizeSpec == nil || g.KruizeSpec.Kruize == nil || g.KruizeSpec.Kruize.Resources == nil {
 			// Return empty resource requirements for minikube/kind when not specified
 			return corev1.ResourceRequirements{}
@@ -177,7 +176,7 @@ func (g *KruizeResourceGenerator) getKruizeResources() corev1.ResourceRequiremen
 		// For minikube/kind with explicit resources, use only what's specified (no defaults)
 		res := g.KruizeSpec.Kruize.Resources
 		requirements := corev1.ResourceRequirements{}
-		
+
 		if res.Requests != nil {
 			if res.Requests.CPU != "" || res.Requests.Memory != "" {
 				requirements.Requests = corev1.ResourceList{}
@@ -348,7 +347,7 @@ func (g *KruizeResourceGenerator) getDBVolumesKubernetes() []corev1.Volume {
 // ensurePVAndPVCStorageConsistency validates and logs if PVC storage size is greater than PV storage size.
 func ensurePVAndPVCStorageConsistency(pvStorageSize, pvcStorageSize string, ctx context.Context) (string, string, error) {
 	logger := log.FromContext(ctx)
-	
+
 	pvQty, err := resource.ParseQuantity(pvStorageSize)
 	if err != nil {
 		return pvStorageSize, pvcStorageSize, fmt.Errorf("failed to parse PV storage size %q: %w", pvStorageSize, err)
@@ -479,16 +478,13 @@ func (g *KruizeResourceGenerator) getPVConfigKubernetes() (pvStorageSize, pvcSto
 
 // ClusterScopedResources generates all cluster-scoped resources for Kruize.
 // These resources DO NOT get an owner reference.
+//
+// The operand's ServiceAccount, ClusterRoles and ClusterRoleBindings are no
+// longer generated here: they ship as static bundle objects in
+// config/rbac-kruize/, so a Kruize CR can no longer cause cluster-scoped RBAC
+// to be created (CVE-2026-133354).
 func (g *KruizeResourceGenerator) ClusterScopedResources() []client.Object {
 	return []client.Object{
-		g.recommendationUpdaterClusterRole(),
-		g.recommendationUpdaterClusterRoleBinding(),
-		g.monitoringViewClusterRoleBinding(),
-		g.kruizeEditKOClusterRole(),
-		g.instaslicesAccessClusterRole(),
-		g.instaslicesAccessClusterRoleBinding(),
-		g.kruizeEditKOClusterRoleBinding(),
-		g.AutotuneClusterRoleBinding(),
 		g.ManualStorageClass(),
 		g.kruizeDBPersistentVolume(),
 	}
@@ -562,114 +558,6 @@ func (g *KruizeResourceGenerator) generateRoute(name, serviceName, targetPort st
 				TargetPort: intstr.FromString(targetPort),
 			},
 			WildcardPolicy: routev1.WildcardPolicyNone,
-		},
-	}
-}
-
-// kruizeServiceAccount generates the ServiceAccount for Kruize.
-func (g *KruizeResourceGenerator) KruizeServiceAccount() *corev1.ServiceAccount {
-	return &corev1.ServiceAccount{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "v1",
-			Kind:       "ServiceAccount",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "kruize-sa",
-			Namespace: g.Namespace,
-		},
-	}
-}
-
-// recommendationUpdaterClusterRole generates the ClusterRole for Kruize recommendation updater.
-func (g *KruizeResourceGenerator) recommendationUpdaterClusterRole() *rbacv1.ClusterRole {
-	return &rbacv1.ClusterRole{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRole",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "kruize-recommendation-updater",
-		},
-		Rules: []rbacv1.PolicyRule{
-			{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get", "list", "watch", "create"}},
-			{APIGroups: []string{""}, Resources: []string{"nodes", "namespaces", "services", "endpoints"}, Verbs: []string{"get", "list", "watch"}},
-			{APIGroups: []string{"apps"}, Resources: []string{"deployments", "replicasets", "statefulsets", "daemonsets"}, Verbs: []string{"get", "list", "watch"}},
-			{APIGroups: []string{"extensions", "networking.k8s.io"}, Resources: []string{"ingresses"}, Verbs: []string{"get", "list", "watch"}},
-			{APIGroups: []string{"metrics.k8s.io"}, Resources: []string{"pods", "nodes"}, Verbs: []string{"get", "list"}},
-			{APIGroups: []string{"monitoring.coreos.com"}, Resources: []string{"prometheuses", "alertmanagers", "servicemonitors"}, Verbs: []string{"get", "list", "watch"}, ResourceNames: []string{"*"}},
-			{APIGroups: []string{"monitoring.coreos.com"}, Resources: []string{"prometheuses/api"}, Verbs: []string{"get", "create", "update"}},
-			{APIGroups: []string{"apiextensions.k8s.io"}, Resources: []string{"customresourcedefinitions"}, Verbs: []string{"get", "list", "watch"}},
-			{APIGroups: []string{"autoscaling.k8s.io"}, Resources: []string{"verticalpodautoscalers", "verticalpodautoscalers/status", "verticalpodautoscalercheckpoints"}, Verbs: []string{"get", "list", "watch", "create", "update", "patch"}},
-			{APIGroups: []string{"rbac.authorization.k8s.io"}, Resources: []string{"clusterrolebindings"}, Verbs: []string{"get", "list", "watch", "create"}},
-			{NonResourceURLs: []string{"/metrics", "/api/v1/label/*", "/api/v1/query*", "/api/v1/series*", "/api/v1/targets*"}, Verbs: []string{"get"}},
-		},
-	}
-}
-
-// recommendationUpdaterClusterRoleBinding generates the ClusterRoleBinding for the recommendation updater.
-func (g *KruizeResourceGenerator) recommendationUpdaterClusterRoleBinding() *rbacv1.ClusterRoleBinding {
-	return &rbacv1.ClusterRoleBinding{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRoleBinding",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "kruize-recommendation-updater-crb",
-		},
-		Subjects: []rbacv1.Subject{
-			{Kind: "ServiceAccount", Name: "kruize-sa", Namespace: g.Namespace},
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "ClusterRole",
-			Name:     "kruize-recommendation-updater",
-		},
-	}
-}
-
-// monitoringViewClusterRoleBinding generates the ClusterRoleBinding for cluster monitoring view.
-func (g *KruizeResourceGenerator) monitoringViewClusterRoleBinding() *rbacv1.ClusterRoleBinding {
-	return &rbacv1.ClusterRoleBinding{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRoleBinding",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "kruize-monitoring-view",
-		},
-		Subjects: []rbacv1.Subject{
-			{Kind: "ServiceAccount", Name: "kruize-sa", Namespace: g.Namespace},
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "ClusterRole",
-			Name:     "cluster-monitoring-view",
-		},
-	}
-}
-
-// AutotuneClusterRoleBinding generates the autotune-scc-crb ClusterRoleBinding
-// This binds the kruize-sa ServiceAccount to the system:openshift:scc:anyuid ClusterRole
-func (g *KruizeResourceGenerator) AutotuneClusterRoleBinding() *rbacv1.ClusterRoleBinding {
-	return &rbacv1.ClusterRoleBinding{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRoleBinding",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "autotune-scc-crb",
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "ClusterRole",
-			Name:     "system:openshift:scc:anyuid",
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      "ServiceAccount",
-				Name:      "kruize-sa",
-				Namespace: g.Namespace,
-			},
 		},
 	}
 }
@@ -886,7 +774,7 @@ func (g *KruizeResourceGenerator) kruizeDBDeployment() *appsv1.Deployment {
 					},
 				},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: "kruize-sa",
+					ServiceAccountName: constants.OperandServiceAccount,
 					Containers: []corev1.Container{
 						{
 							Name:            "kruize-db",
@@ -973,7 +861,7 @@ func (g *KruizeResourceGenerator) kruizeDeployment() *appsv1.Deployment {
 					},
 				},
 				Spec: corev1.PodSpec{
-					ServiceAccountName: "kruize-sa",
+					ServiceAccountName: constants.OperandServiceAccount,
 					InitContainers: []corev1.Container{
 						{
 							Name:            "wait-for-kruize-db",
@@ -1185,7 +1073,7 @@ func (g *KruizeResourceGenerator) kruizeOptimizerService() *corev1.Service {
 
 func (g *KruizeResourceGenerator) kruizeUINginxDeployment() *appsv1.Deployment {
 	replicas := int32(1)
-	
+
 	// Build pod security context based on cluster type
 	podSecurityContext := &corev1.PodSecurityContext{
 		RunAsNonRoot: boolPtr(true),
@@ -1193,13 +1081,13 @@ func (g *KruizeResourceGenerator) kruizeUINginxDeployment() *appsv1.Deployment {
 			Type: corev1.SeccompProfileTypeRuntimeDefault,
 		},
 	}
-	
+
 	// Only set RunAsUser for non-OpenShift clusters
 	// OpenShift SCC will reject hardcoded UIDs and assign its own
 	if g.ClusterType != constants.ClusterTypeOpenShift {
 		podSecurityContext.RunAsUser = int64Ptr(101)
 	}
-	
+
 	return &appsv1.Deployment{
 		// The TypeMeta tells the client which kind of object this is.
 		TypeMeta: metav1.TypeMeta{
@@ -1354,124 +1242,6 @@ func (g *KruizeResourceGenerator) kruizeUINginxService() *corev1.Service {
 // Kind/Minikube Resources (from minikube/kind YAML)
 // ============================================================================
 
-// kruizeEditKOClusterRole generates the ClusterRole for editing Kruize resources
-func (g *KruizeResourceGenerator) kruizeEditKOClusterRole() *rbacv1.ClusterRole {
-	return &rbacv1.ClusterRole{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRole",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "kruize-edit-ko",
-		},
-		Rules: []rbacv1.PolicyRule{
-			{APIGroups: []string{"apps"}, Resources: []string{"deployments", "statefulsets", "daemonsets"}, Verbs: []string{"get", "list"}},
-			{APIGroups: []string{"batch"}, Resources: []string{"jobs"}, Verbs: []string{"get", "list"}},
-			{APIGroups: []string{""}, Resources: []string{"namespaces"}, Verbs: []string{"get", "list"}},
-		},
-	}
-}
-
-// kruizeEditKOClusterRoleBinding generates the ClusterRoleBinding for kruize-edit-ko
-func (g *KruizeResourceGenerator) kruizeEditKOClusterRoleBinding() *rbacv1.ClusterRoleBinding {
-	return &rbacv1.ClusterRoleBinding{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRoleBinding",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "kruize-edit-ko-binding",
-		},
-		Subjects: []rbacv1.Subject{
-			{Kind: "ServiceAccount", Name: "kruize-sa", Namespace: g.Namespace},
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "ClusterRole",
-			Name:     "kruize-edit-ko",
-		},
-	}
-}
-
-// kruizeEditKOClusterRoleBindingKubernetes generates the ClusterRoleBinding for kruize-edit-ko
-func (g *KruizeResourceGenerator) kruizeEditKOClusterRoleBindingKubernetes() *rbacv1.ClusterRoleBinding {
-	return &rbacv1.ClusterRoleBinding{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRoleBinding",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "kruize-edit-ko-binding",
-		},
-		Subjects: []rbacv1.Subject{
-			{Kind: "ServiceAccount", Name: "default", Namespace: g.Namespace},
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "ClusterRole",
-			Name:     "kruize-edit-ko",
-		},
-	}
-}
-
-// instaslicesAccessClusterRole generates the ClusterRole for instaslices access
-func (g *KruizeResourceGenerator) instaslicesAccessClusterRole() *rbacv1.ClusterRole {
-	return &rbacv1.ClusterRole{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRole",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "instaslices-access",
-		},
-		Rules: []rbacv1.PolicyRule{
-			{APIGroups: []string{"inference.redhat.com"}, Resources: []string{"instaslices"}, Verbs: []string{"get", "list", "watch"}},
-		},
-	}
-}
-
-// instaslicesAccessClusterRoleBinding generates the ClusterRoleBinding for instaslices access
-func (g *KruizeResourceGenerator) instaslicesAccessClusterRoleBinding() *rbacv1.ClusterRoleBinding {
-	return &rbacv1.ClusterRoleBinding{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRoleBinding",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "instaslices-access-binding",
-		},
-		Subjects: []rbacv1.Subject{
-			{Kind: "ServiceAccount", Name: "kruize-sa", Namespace: g.Namespace},
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "ClusterRole",
-			Name:     "instaslices-access",
-		},
-	}
-}
-
-// instaslicesAccessClusterRoleBindingKubernetes generates the ClusterRoleBinding for instaslices access
-func (g *KruizeResourceGenerator) instaslicesAccessClusterRoleBindingKubernetes() *rbacv1.ClusterRoleBinding {
-	return &rbacv1.ClusterRoleBinding{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRoleBinding",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "instaslices-access-binding",
-		},
-		Subjects: []rbacv1.Subject{
-			{Kind: "ServiceAccount", Name: "default", Namespace: g.Namespace},
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "ClusterRole",
-			Name:     "instaslices-access",
-		},
-	}
-}
-
 // kruizeDBPersistentVolumeKubernetes generates PV for Kind/Minikube/Kubernetes (different from OpenShift)
 func (g *KruizeResourceGenerator) kruizeDBPersistentVolumeKubernetes() *corev1.PersistentVolume {
 	pvStorageSize, _, storageClassName, hostPath, accessModes := g.getPVConfigKubernetes()
@@ -1572,6 +1342,10 @@ func (g *KruizeResourceGenerator) kruizeDBDeploymentKubernetes() *appsv1.Deploym
 					},
 				},
 				Spec: corev1.PodSpec{
+					// Matches the OpenShift path. Previously this ran as the
+					// namespace's default SA, which is why the Kubernetes
+					// ClusterRoleBindings used to target "default".
+					ServiceAccountName: constants.OperandServiceAccount,
 					Containers: []corev1.Container{
 						{
 							Name:            "kruize-db",
@@ -1708,6 +1482,9 @@ func (g *KruizeResourceGenerator) kruizeDeploymentKubernetes() *appsv1.Deploymen
 					},
 				},
 				Spec: corev1.PodSpec{
+					// Matches the OpenShift path; the static operand RBAC binds
+					// kruize-sa, not the namespace's default SA.
+					ServiceAccountName: constants.OperandServiceAccount,
 					InitContainers: []corev1.Container{
 						{
 							Name:            "wait-for-kruize-db",
@@ -1986,36 +1763,10 @@ func (g *KruizeResourceGenerator) kruizeToPrometheusNetworkPolicy() *networkingv
 	}
 }
 
-// recommendationUpdaterClusterRoleBindingKubernetes generates the ClusterRoleBinding for the recommendation updater.
-func (g *KruizeResourceGenerator) recommendationUpdaterClusterRoleBindingKubernetes() *rbacv1.ClusterRoleBinding {
-	return &rbacv1.ClusterRoleBinding{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: "rbac.authorization.k8s.io/v1",
-			Kind:       "ClusterRoleBinding",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name: "kruize-recommendation-updater-crb",
-		},
-		Subjects: []rbacv1.Subject{
-			{Kind: "ServiceAccount", Name: "default", Namespace: g.Namespace},
-		},
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: "rbac.authorization.k8s.io",
-			Kind:     "ClusterRole",
-			Name:     "kruize-recommendation-updater",
-		},
-	}
-}
-
-// KubernetesClusterScopedResources returns cluster-scoped resources for Kind/Minikube/Kubernetes
+// KubernetesClusterScopedResources returns cluster-scoped resources for Kind/Minikube/Kubernetes.
+// As with ClusterScopedResources, the operand's RBAC is static (config/rbac-kruize/).
 func (g *KruizeResourceGenerator) KubernetesClusterScopedResources() []client.Object {
 	return []client.Object{
-		g.recommendationUpdaterClusterRole(),
-		g.recommendationUpdaterClusterRoleBindingKubernetes(),
-		g.kruizeEditKOClusterRole(),
-		g.instaslicesAccessClusterRole(),
-		g.instaslicesAccessClusterRoleBindingKubernetes(),
-		g.kruizeEditKOClusterRoleBindingKubernetes(),
 		g.kruizeDBPersistentVolumeKubernetes(),
 	}
 }

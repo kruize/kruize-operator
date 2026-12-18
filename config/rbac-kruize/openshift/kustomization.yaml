@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Operand RBAC for OpenShift: the portable base plus the bindings whose
+# roleRefs only exist on OpenShift. Used by config/overlays/openshift and by
+# config/manifests (the bundle targets OpenShift).
+resources:
+- ../base
+- kruize_operand_rbac_openshift.yaml
+
+# config/manifests has no namespace transformer of its own, so the bundle needs
+# the subject namespace pinned here. Overlays re-transform it to their own.
+namespace: openshift-tuning

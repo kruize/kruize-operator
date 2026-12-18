@@ -65,7 +65,10 @@ spec:
         - urn:alm:descriptor:com.tectonic.ui:select:openshift
         - urn:alm:descriptor:com.tectonic.ui:select:minikube
         - urn:alm:descriptor:com.tectonic.ui:select:kind
-      - description: Target namespace for Kruize deployment
+      - description: |-
+          Namespace Kruize is deployed into. It must equal the namespace of this
+          Kruize resource, which must in turn be the operator's own namespace:
+          Kruize is only ever deployed alongside the operator. Immutable.
         displayName: Namespace
         path: namespace
         x-descriptors:

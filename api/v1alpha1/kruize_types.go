@@ -30,11 +30,11 @@ type KruizeSpec struct {
 
 	// Type of Kubernetes cluster (openshift, minikube, or kind)
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Cluster Type",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:select:openshift","urn:alm:descriptor:com.tectonic.ui:select:minikube","urn:alm:descriptor:com.tectonic.ui:select:kind"}
-	Cluster_type      string `json:"cluster_type"`
+	Cluster_type string `json:"cluster_type"`
 
 	// Container image for Kruize Autotune
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Autotune Image",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
-	Autotune_image    string `json:"autotune_image"`
+	Autotune_image string `json:"autotune_image"`
 
 	// Container image for Kruize UI
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Autotune UI Image",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
@@ -42,11 +42,14 @@ type KruizeSpec struct {
 
 	// Container image for Kruize Optimizer
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Optimizer Image",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
-	Optimizer_image   string `json:"optimizer_image,omitempty"`
+	Optimizer_image string `json:"optimizer_image,omitempty"`
 
-	// Target namespace for Kruize deployment
+	// Namespace Kruize is deployed into. It must equal the namespace of this
+	// Kruize resource, which must in turn be the operator's own namespace:
+	// Kruize is only ever deployed alongside the operator. Immutable.
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="namespace is immutable"
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Namespace",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
-	Namespace         string `json:"namespace"`
+	Namespace string `json:"namespace"`
 
 	// Persistent Volume configuration
 	// +optional
@@ -221,11 +224,13 @@ type PVCResourceRequirements struct {
 	Requests *StorageCapacity `json:"requests,omitempty"`
 }
 
-// KruizeStatus defines the observed state of Kruize
+// KruizeStatus defines the observed state of Kruize.
+//
+// Empty for now: the operator reports what it did through events on the
+// resource (kubectl describe kruize). The scaffolded "nodes" field was never
+// written by anything, so it was removed rather than left advertising a value
+// that is always absent.
 type KruizeStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	Nodes []string `json:"nodes"`
 }
 
 // Kruize contains configuration options for controlling the deployment of the Kruize
@@ -252,7 +257,7 @@ type KruizeList struct {
 }
 
 const (
-    KruizeFinalizer = "kruize.io/finalizer"
+	KruizeFinalizer = "kruize.io/finalizer"
 )
 
 func init() {

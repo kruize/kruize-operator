@@ -2507,3 +2507,42 @@ var _ = Describe("Database claim ownership", func() {
 		Expect(fetchedSvc.OwnerReferences).NotTo(BeEmpty())
 	})
 })
+
+var _ = Describe("Storage request validation", func() {
+	// Format only: how large a Kruize database may grow is a cluster decision
+	// (ResourceQuota), not something to hardcode in the API. What the CRD does
+	// buy us is that a typo fails at apply time instead of silently falling
+	// back to the default size.
+	newCR := func(name, storage string) *kruizev1alpha1.Kruize {
+		return &kruizev1alpha1.Kruize{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			Spec: kruizev1alpha1.KruizeSpec{
+				Cluster_type: constants.ClusterTypeOpenShift,
+				Namespace:    "default",
+				PersistentVolumeClaim: &kruizev1alpha1.PersistentVolumeClaimSpec{
+					Resources: &kruizev1alpha1.PVCResourceRequirements{
+						Requests: &kruizev1alpha1.StorageCapacity{Storage: storage},
+					},
+				},
+			},
+		}
+	}
+
+	It("rejects a malformed quantity instead of defaulting silently", func() {
+		ctx := context.Background()
+		for _, bad := range []string{"1 Gi", "big", "Gi", "1Gib", "-5Gi"} {
+			err := k8sClient.Create(ctx, newCR("malformed", bad))
+			Expect(err).To(HaveOccurred(), "storage %q should be rejected", bad)
+			Expect(err.Error()).To(ContainSubstring("spec.persistentVolumeClaim.resources.requests.storage"))
+		}
+	})
+
+	It("accepts any valid quantity, including sizes past a terabyte", func() {
+		ctx := context.Background()
+		for i, ok := range []string{"500Mi", "1Gi", "999Gi", "1000Gi", "2Ti", "500M", "1073741824"} {
+			cr := newCR(fmt.Sprintf("sized-%d", i), ok)
+			Expect(k8sClient.Create(ctx, cr)).To(Succeed(), "storage %q should be accepted", ok)
+			Expect(k8sClient.Delete(ctx, cr)).To(Succeed())
+		}
+	})
+})

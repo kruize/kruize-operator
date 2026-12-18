@@ -202,6 +202,21 @@ provisions the volume, so the cluster needs one — name a different class with
 `spec.persistentVolumeClaim.storageClassName`, and set the size with
 `spec.persistentVolumeClaim.resources.requests.storage` (default `1Gi`).
 
+`spec.persistentVolumeClaim.resources.requests.storage` takes any valid
+Kubernetes quantity — the CRD checks the format, not the magnitude, since how
+large a Kruize database may grow is a cluster decision. The cluster provisions
+whatever the claim asks for, so on a cluster where anyone other than a
+cluster-admin can edit Kruize resources, bound it with a quota in the operator's
+namespace:
+
+```sh
+kubectl -n openshift-tuning create quota kruize-storage \
+  --hard=requests.storage=50Gi,persistentvolumeclaims=2
+```
+
+A request over the quota leaves the claim Pending, which the operator reports as
+`PersistentVolumeClaimPending` on the resource.
+
 If the claim cannot be provisioned, the Kruize pods stay Pending and the operator
 records a `PersistentVolumeClaimPending` warning on the resource:
 

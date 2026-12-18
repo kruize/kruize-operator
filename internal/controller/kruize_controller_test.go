@@ -206,6 +206,34 @@ func expectNoResourcesOwnedBy(ctx context.Context, owner *kruizev1alpha1.Kruize,
 }
 
 // findContainerByName is a helper function to find a specific container by name in a container list
+// expectOperandImageDefaults asserts that every operand container carrying a
+// configurable image runs the operator's choice, whatever the CR asked for.
+func expectOperandImageDefaults(resources []client.Object) {
+	want := map[string]string{
+		"kruize":                    constants.GetDefaultAutotuneImage(),
+		"kruize-ui-nginx-container": constants.GetDefaultUIImage(),
+		"kruize-optimizer":          constants.GetDefaultOptimizerImage(),
+	}
+	checked := 0
+	for _, obj := range resources {
+		deployment, ok := obj.(*appsv1.Deployment)
+		if !ok {
+			continue
+		}
+		for _, c := range deployment.Spec.Template.Spec.Containers {
+			image, tracked := want[c.Name]
+			if !tracked {
+				continue
+			}
+			ExpectWithOffset(1, c.Image).To(Equal(image),
+				"container %s in %s must run the operator's image", c.Name, deployment.Name)
+			checked++
+		}
+	}
+	ExpectWithOffset(1, checked).To(BeNumerically(">=", 2),
+		"expected to find the operand containers to check")
+}
+
 func findContainerByName(containers []corev1.Container, name string) *corev1.Container {
 	for i := range containers {
 		if containers[i].Name == name {
@@ -312,8 +340,6 @@ var _ = Describe("Kruize Controller", func() {
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
 						Namespace:         "default",
-						Autotune_image:    constants.GetDefaultAutotuneImage(),
-						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -351,8 +377,6 @@ var _ = Describe("Kruize Controller", func() {
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
 						Namespace:         "default",
-						Autotune_image:    constants.GetDefaultAutotuneImage(),
-						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -397,8 +421,6 @@ var _ = Describe("Kruize Controller", func() {
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
 						Namespace:         "default",
-						Autotune_image:    constants.GetDefaultAutotuneImage(),
-						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -437,8 +459,6 @@ var _ = Describe("Kruize Controller", func() {
 					Spec: kruizev1alpha1.KruizeSpec{
 						Cluster_type:      clusterType,
 						Namespace:         "default",
-						Autotune_image:    constants.GetDefaultAutotuneImage(),
-						Autotune_ui_image: constants.GetDefaultUIImage(),
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -633,7 +653,7 @@ var _ = Describe("Kruize Controller", func() {
 		It("should not run cleanup when deleting a CR that targets another namespace", func() {
 			// Fixed-name cluster-scoped resources are shared by every Kruize install, so a
 			// CR that was never deployed must not be allowed to delete them on its way out.
-			generator := utils.NewKruizeResourceGenerator("some-other-namespace", "", "", "",
+			generator := utils.NewKruizeResourceGenerator("some-other-namespace", 
 				constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			shared := generator.ClusterScopedResources()[0]
 			Expect(k8sClient.Create(ctx, shared)).To(Succeed())
@@ -708,14 +728,14 @@ var _ = Describe("Kruize Controller", func() {
 
 	Context("Resource generation", func() {
 		It("should generate cluster-scoped resources for OpenShift", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			clusterResources := generator.ClusterScopedResources()
 			Expect(clusterResources).NotTo(BeEmpty())
 			Expect(len(clusterResources)).To(BeNumerically(">", 0))
 		})
 
 		It("should generate namespaced resources for OpenShift", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
 			namespacedResources := append(coreResources, optimizerResources...)
@@ -724,14 +744,14 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate Kubernetes cluster-scoped resources", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			clusterResources := generator.KubernetesClusterScopedResources()
 			Expect(clusterResources).NotTo(BeEmpty())
 			Expect(len(clusterResources)).To(BeNumerically(">", 0))
 		})
 
 		It("should generate Kubernetes namespaced resources", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			coreResources := generator.CoreKubernetesNamespacedResources()
 			optimizerResources := generator.OptimizerKubernetesNamespacedResources()
 			namespacedResources := append(coreResources, optimizerResources...)
@@ -740,20 +760,23 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should use default images when not specified", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			Expect(generator.Autotune_image).To(Equal(constants.GetDefaultAutotuneImage()))
 			Expect(generator.Autotune_ui_image).To(Equal(constants.GetDefaultUIImage()))
 		})
 
-		It("should use custom images when specified", func() {
-			customImage := "custom/image:v1.0"
-			customUIImage := "custom/ui:v1.0"
-			customOptimizerImage := "custom/optimizer:v1.0"
+		It("should run the operator's images, whatever the CR holds", func() {
+			// The CR has no image fields: nothing a CR author writes can change what
+			// runs under kruize-sa and its cluster grants.
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
-			generator := utils.NewKruizeResourceGenerator("test-namespace", customImage, customUIImage, customOptimizerImage, constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			Expect(generator.Autotune_image).To(Equal(constants.GetDefaultAutotuneImage()))
+			Expect(generator.Autotune_ui_image).To(Equal(constants.GetDefaultUIImage()))
+			Expect(generator.Optimizer_image).To(Equal(constants.GetDefaultOptimizerImage()))
 
-			Expect(generator.Autotune_image).To(Equal(customImage))
-			Expect(generator.Autotune_ui_image).To(Equal(customUIImage))
+			// Generator fields are not what runs: check the pod specs too.
+			resources := append(generator.CoreNamespacedResources(), generator.OptimizerNamespacedResources()...)
+			expectOperandImageDefaults(resources)
 		})
 
 		It("should apply custom ResourceConfig to Kruize and Database deployments", func() {
@@ -773,7 +796,7 @@ var _ = Describe("Kruize Controller", func() {
 				},
 			}
 
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruize.Spec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruize.Spec, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -805,7 +828,7 @@ var _ = Describe("Kruize Controller", func() {
 
 		It("should allow partial resource overrides while preserving defaults", func() {
 			// First, generate resources with default configuration to capture default resources
-			defaultGenerator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			defaultGenerator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			defaultCoreResources := defaultGenerator.CoreNamespacedResources()
 			defaultOptimizerResources := defaultGenerator.OptimizerNamespacedResources()
 			defaultNamespacedResources := append(defaultCoreResources, defaultOptimizerResources...)
@@ -826,7 +849,7 @@ var _ = Describe("Kruize Controller", func() {
 				KruizeDB: createKruizeDBConfig("250m", "", "", ""),
 				Kruize:   createKruizeAppConfig("300m", "", "", ""),
 			}
-			partialGenerator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, partialSpec, getTestContext())
+			partialGenerator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, partialSpec, getTestContext())
 			partialCoreResources := partialGenerator.CoreNamespacedResources()
 			partialOptimizerResources := partialGenerator.OptimizerNamespacedResources()
 			partialNamespacedResources := append(partialCoreResources, partialOptimizerResources...)
@@ -877,13 +900,13 @@ var _ = Describe("Kruize Controller", func() {
 		}
 
 		It("should not generate any RBAC for OpenShift", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			assertNoRBACGenerated(generator.ClusterScopedResources())
 		})
 
 		It("should not generate any RBAC for Kubernetes", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			assertNoRBACGenerated(generator.KubernetesClusterScopedResources())
 		})
@@ -893,7 +916,7 @@ var _ = Describe("Kruize Controller", func() {
 			// silently falls back to the namespace's default SA it gets none of
 			// those grants -- and the default SA must not be granted them.
 			for _, clusterType := range []string{constants.ClusterTypeOpenShift, constants.ClusterTypeMinikube} {
-				generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+				generator := utils.NewKruizeResourceGenerator("test-namespace", clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 				var resources []client.Object
 				if clusterType == constants.ClusterTypeOpenShift {
@@ -912,7 +935,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate ConfigMap correctly for OpenShift", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			configMap := generator.KruizeConfigMap()
 			Expect(configMap).NotTo(BeNil())
@@ -922,7 +945,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate ConfigMap correctly for Kubernetes", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			configMap := generator.KruizeConfigMapKubernetes()
 			Expect(configMap).NotTo(BeNil())
 			Expect(configMap.GetName()).To(Equal("kruizeconfig"))
@@ -933,7 +956,7 @@ var _ = Describe("Kruize Controller", func() {
 
 	Context("Data source configuration validation", func() {
 		It("should have valid data source configuration in ConfigMap for OpenShift", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			configMap := generator.KruizeConfigMap()
 			Expect(configMap.Data).To(HaveKey("kruizeconfigjson"))
@@ -944,7 +967,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should have valid data source configuration in ConfigMap for Kubernetes", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			configMap := generator.KruizeConfigMapKubernetes()
 			Expect(configMap.Data).To(HaveKey("kruizeconfigjson"))
@@ -958,7 +981,7 @@ var _ = Describe("Kruize Controller", func() {
 	Context("Kruize deployment manifest generation", func() {
 		DescribeTable("should generate valid Kruize deployment manifest with default resources",
 			func(clusterType string, resourceMethod func(*utils.KruizeResourceGenerator) []client.Object) {
-				generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+				generator := utils.NewKruizeResourceGenerator("test-namespace", clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 				namespacedResources := resourceMethod(generator)
 
@@ -1024,7 +1047,7 @@ var _ = Describe("Kruize Controller", func() {
 					Kruize:   createKruizeAppConfig("2.0", "2.5", "1Gi", "1.5Gi"),
 					KruizeDB: createKruizeDBConfig("0.75", "1.5", "512Mi", "1Gi"),
 				}
-				generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", clusterType, customSpec, getTestContext())
+				generator := utils.NewKruizeResourceGenerator("test-namespace", clusterType, customSpec, getTestContext())
 				namespacedResources := resourceMethod(generator)
 
 				// Check for Deployment resources and validate custom resource configuration
@@ -1063,7 +1086,7 @@ var _ = Describe("Kruize Controller", func() {
 
 	Context("Pod creation validation", func() {
 		It("should generate Kruize pod specification", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1075,7 +1098,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate Kruize-ui deployment specification", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1097,7 +1120,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate Kruize-db pod specification", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1112,7 +1135,7 @@ var _ = Describe("Kruize Controller", func() {
 			customSpec := &kruizev1alpha1.KruizeSpec{
 				Kruize: createKruizeAppConfig("1.0", "2.0", "1Gi", "2Gi"),
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, customSpec, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1135,7 +1158,7 @@ var _ = Describe("Kruize Controller", func() {
 			customSpec := &kruizev1alpha1.KruizeSpec{
 				KruizeDB: createKruizeDBConfig("0.25", "1.0", "256Mi", "512Mi"),
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, customSpec, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1155,7 +1178,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should use default resources when ResourceConfig is nil", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "",constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1178,7 +1201,7 @@ var _ = Describe("Kruize Controller", func() {
 			customSpec := &kruizev1alpha1.KruizeSpec{
 				Kruize: createKruizeAppConfig("1.5", "", "", "3Gi"),
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, customSpec, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1205,7 +1228,7 @@ var _ = Describe("Kruize Controller", func() {
 			customSpec := &kruizev1alpha1.KruizeSpec{
 				KruizeDB: createKruizeDBConfig("0.3", "", "", ""),
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, customSpec, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1227,7 +1250,7 @@ var _ = Describe("Kruize Controller", func() {
 			customSpec := &kruizev1alpha1.KruizeSpec{
 				Kruize: createKruizeAppConfig("", "", "", "2Gi"),
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, customSpec, getTestContext())
 
 			coreResources := generator.CoreKubernetesNamespacedResources()
 			optimizerResources := generator.OptimizerKubernetesNamespacedResources()
@@ -1249,7 +1272,7 @@ var _ = Describe("Kruize Controller", func() {
 			customSpec := &kruizev1alpha1.KruizeSpec{
 				KruizeDB: createKruizeDBConfig("", "1.0", "256Mi", ""),
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, customSpec, getTestContext())
 
 			coreResources := generator.CoreKubernetesNamespacedResources()
 			optimizerResources := generator.OptimizerKubernetesNamespacedResources()
@@ -1276,7 +1299,7 @@ var _ = Describe("Kruize Controller", func() {
 				PersistentVolume:      createPVSpec("2Gi", "custom-storage", "/custom/path", []kruizev1alpha1.PersistentVolumeAccessMode{kruizev1alpha1.ReadWriteOnce}),
 				PersistentVolumeClaim: createPVCSpec("1Gi"),
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, customSpec, getTestContext())
 
 			clusterResources := generator.ClusterScopedResources()
 
@@ -1301,7 +1324,7 @@ var _ = Describe("Kruize Controller", func() {
 				PersistentVolume:      createPVSpec("3Gi", "k8s-storage", "/k8s/custom/path", []kruizev1alpha1.PersistentVolumeAccessMode{kruizev1alpha1.ReadWriteMany}),
 				PersistentVolumeClaim: createPVCSpec("2Gi"),
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, customSpec, getTestContext())
 
 			clusterResources := generator.KubernetesClusterScopedResources()
 
@@ -1326,7 +1349,7 @@ var _ = Describe("Kruize Controller", func() {
 				PersistentVolume: createPVSpec("5Gi", "fallback-storage", "/fallback/path", nil),
 				// PVC not specified, should use PV storage size
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, customSpec, getTestContext())
 
 			clusterResources := generator.ClusterScopedResources()
 
@@ -1347,7 +1370,7 @@ var _ = Describe("Kruize Controller", func() {
 				PersistentVolume: createPVSpec("4Gi", "k8s-fallback", "/k8s/fallback", nil),
 				// PVC not specified, should use PV storage size
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, customSpec, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, customSpec, getTestContext())
 
 			clusterResources := generator.KubernetesClusterScopedResources()
 
@@ -1364,7 +1387,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should use default PV/PVC configuration when ResourceConfig is nil for OpenShift", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			clusterResources := generator.ClusterScopedResources()
 
@@ -1385,7 +1408,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should use default PV/PVC configuration when ResourceConfig is nil for Kubernetes", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			clusterResources := generator.KubernetesClusterScopedResources()
 
@@ -1408,7 +1431,7 @@ var _ = Describe("Kruize Controller", func() {
 
 	Context("Route and service creation", func() {
 		It("should generate routes for OpenShift", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
 			namespacedResources := append(coreResources, optimizerResources...)
@@ -1432,7 +1455,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate services for all cluster types", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1463,7 +1486,7 @@ var _ = Describe("Kruize Controller", func() {
 
 	Context("Kruize endpoints validation", func() {
 		It("should generate service with correct ports for Kruize", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1486,7 +1509,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate service with correct ports for Kruize UI", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 
 			coreResources := generator.CoreNamespacedResources()
@@ -1510,7 +1533,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate service with correct ports for Kruize DB", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 
 			coreResources := generator.CoreNamespacedResources()
@@ -1534,7 +1557,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate Kruize service with NodePort type", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1547,7 +1570,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate Kruize UI service with NodePort type", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1560,7 +1583,7 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should generate Kruize DB service with ClusterIP type", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", "", "", "", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 			coreResources := generator.CoreNamespacedResources()
 			optimizerResources := generator.OptimizerNamespacedResources()
@@ -1579,7 +1602,7 @@ var _ = Describe("Kruize Controller", func() {
     		clusterType := constants.ClusterTypeMinikube
 
     		By("creating a generator with empty image fields")
-    		generator := utils.NewKruizeResourceGenerator(namespace, "", "", "", clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+    		generator := utils.NewKruizeResourceGenerator(namespace, clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
 
     		By("verifying the generator uses the default-image helpers")
@@ -1617,22 +1640,13 @@ var _ = Describe("Kruize Controller", func() {
     			"Kruize UI deployment should use default UI image")
     	})
 
-    	It("should use custom images when specified", func() {
-    		namespace := "test-custom-images"
-    		clusterType := constants.ClusterTypeMinikube
-    		customAutotuneImage := "custom.registry/autotune:custom-tag"
-    		customUIImage := "custom.registry/ui:custom-tag"
-			customOptimizerImage := "custom.registry/optimizer:custom-tag"
+    	It("should run the operator's images on the Kubernetes path too", func() {
+    		generator := utils.NewKruizeResourceGenerator("test-custom-images", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 
-    		By("creating a generator with custom image values")
-    		generator := utils.NewKruizeResourceGenerator(namespace, customAutotuneImage, customUIImage, customOptimizerImage, clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
-
-
-    		By("verifying the generator uses the provided custom images")
-    		Expect(generator.Autotune_image).To(Equal(customAutotuneImage),
-    			"Generator should use provided Autotune_image")
-    		Expect(generator.Autotune_ui_image).To(Equal(customUIImage),
-    			"Generator should use provided Autotune_ui_image")
+    		By("verifying the generated pod specs use the operator's images")
+    		resources := append(generator.CoreKubernetesNamespacedResources(),
+    			generator.OptimizerKubernetesNamespacedResources()...)
+    		expectOperandImageDefaults(resources)
     	})
     })
 

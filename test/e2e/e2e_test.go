@@ -166,6 +166,17 @@ var _ = Describe("controller", Ordered, func() {
 			_, err = utils.Run(cmd)
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
 
+			// The CR cannot pin an operand image; the manager's env can.
+			if env := operandImageEnv(); len(env) > 0 {
+				By(fmt.Sprintf("pointing the operator at the requested operand images: %v", env))
+				args := append([]string{"set", "env", "deployment/kruize-operator-controller-manager", "-n", namespace}, env...)
+				_, err = utils.Run(exec.Command("kubectl", args...))
+				ExpectWithOffset(1, err).NotTo(HaveOccurred())
+				_, err = utils.Run(exec.Command("kubectl", "rollout", "status",
+					"deployment/kruize-operator-controller-manager", "-n", namespace, "--timeout=2m"))
+				ExpectWithOffset(1, err).NotTo(HaveOccurred())
+			}
+
 			By("validating that the kruize-operator pod is running as expected")
 			verifyControllerUp := func() error {
 				// Get pod name
@@ -208,7 +219,7 @@ var _ = Describe("controller", Ordered, func() {
 			var err error
 
 			By("creating a temporary Kruize custom resource")
-			tmpCRPath, err = utils.UpdateKruizeSampleYAML(clusterType, namespace, kruizeImage, kruizeUIImage)
+			tmpCRPath, err = utils.UpdateKruizeSampleYAML(clusterType, namespace)
 			ExpectWithOffset(1, err).NotTo(HaveOccurred())
 			defer utils.CleanupTempFile(tmpCRPath)
 
@@ -294,15 +305,11 @@ var _ = Describe("controller", Ordered, func() {
 			deployedImage := strings.TrimSpace(string(output))
 			fmt.Fprintf(GinkgoWriter, "Deployed Kruize image: %s\n", deployedImage)
 
-			// If custom Kruize image was specified, verify it matches
 			if kruizeImage != "" {
-				if deployedImage == kruizeImage {
-					fmt.Fprintf(GinkgoWriter, "✓ Deployed image matches specified KRUIZE_IMAGE: %s\n", kruizeImage)
-				} else {
-					fmt.Fprintf(GinkgoWriter, "⚠ Warning: Deployed image %s does not match specified KRUIZE_IMAGE %s\n", deployedImage, kruizeImage)
-				}
+				ExpectWithOffset(1, deployedImage).To(Equal(kruizeImage),
+					"operand must run the image the operator was configured with")
 			} else {
-				fmt.Fprintf(GinkgoWriter, "Using default Kruize image from CR: %s\n", deployedImage)
+				fmt.Fprintf(GinkgoWriter, "Using the operator's default Kruize image: %s\n", deployedImage)
 			}
 
 			By("verifying deployed Kruize UI image")
@@ -368,3 +375,15 @@ var _ = Describe("controller", Ordered, func() {
 		})
 	})
 })
+
+// operandImageEnv maps the image flags onto the env vars the operator reads.
+func operandImageEnv() []string {
+	var env []string
+	if kruizeImage != "" {
+		env = append(env, "DEFAULT_AUTOTUNE_IMAGE="+kruizeImage)
+	}
+	if kruizeUIImage != "" {
+		env = append(env, "DEFAULT_AUTOTUNE_UI_IMAGE="+kruizeUIImage)
+	}
+	return env
+}

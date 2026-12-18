@@ -41,22 +41,21 @@ var (
 
 func init() {
 	// Read defaults from sample YAML file
-	defaultClusterType, defaultNamespace, defaultKruizeImage, defaultKruizeUIImage := readSampleYAMLDefaults()
+	defaultClusterType, defaultNamespace := readSampleYAMLDefaults()
 
 	flag.StringVar(&clusterType, "cluster-type", defaultClusterType, "Cluster type: kind, minikube, or openshift")
 	flag.StringVar(&namespace, "namespace", defaultNamespace, "Target namespace for Kruize deployment (default: from sample YAML or auto-detected based on cluster type)")
 	flag.StringVar(&operatorImage, "operator-image", "", "Operator image (default: read from Makefile)")
-	flag.StringVar(&kruizeImage, "kruize-image", defaultKruizeImage, "Kruize/Autotune image (default: from sample YAML)")
-	flag.StringVar(&kruizeUIImage, "kruize-ui-image", defaultKruizeUIImage, "Kruize UI image (default: from sample YAML)")
+	flag.StringVar(&kruizeImage, "kruize-image", "", "Operand Kruize/Autotune image; set on the operator via DEFAULT_AUTOTUNE_IMAGE")
+	flag.StringVar(&kruizeUIImage, "kruize-ui-image", "", "Operand Kruize UI image; set on the operator via DEFAULT_AUTOTUNE_UI_IMAGE")
 }
 
-// readSampleYAMLDefaults reads default values from the sample YAML file
-func readSampleYAMLDefaults() (clusterType, namespace, kruizeImage, kruizeUIImage string) {
+// readSampleYAMLDefaults reads the cluster type and namespace from the sample CR.
+// Images are not read: the CR has no image fields, they come from the operator.
+func readSampleYAMLDefaults() (clusterType, namespace string) {
 	// Set fallback defaults
 	clusterType = constants.ClusterTypeKind
 	namespace = ""
-	kruizeImage = ""
-	kruizeUIImage = ""
 
 	// Get project directory to construct absolute path
 	projectDir, err := utils.GetProjectDir()
@@ -89,13 +88,6 @@ func readSampleYAMLDefaults() (clusterType, namespace, kruizeImage, kruizeUIImag
 	if ns, ok := spec["namespace"].(string); ok {
 		namespace = ns
 	}
-	if ai, ok := spec["autotune_image"].(string); ok {
-		kruizeImage = ai
-	}
-	if aui, ok := spec["autotune_ui_image"].(string); ok {
-		kruizeUIImage = aui
-	}
-
 	return
 }
 
@@ -106,7 +98,7 @@ var _ = BeforeSuite(func() {
 	} else {
 		// If namespace was set from sample YAML but cluster type was changed via flag,
 		// override namespace to match the new cluster type
-		defaultClusterType, defaultNamespace, _, _ := readSampleYAMLDefaults()
+		defaultClusterType, defaultNamespace := readSampleYAMLDefaults()
 		if namespace == defaultNamespace && clusterType != defaultClusterType {
 			namespace = getDefaultNamespace(clusterType)
 		}

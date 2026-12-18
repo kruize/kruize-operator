@@ -48,16 +48,6 @@ spec:
         name: ""
         version: v1
       specDescriptors:
-      - description: Container image for Kruize Autotune
-        displayName: Autotune Image
-        path: autotune_image
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:text
-      - description: Container image for Kruize UI
-        displayName: Autotune UI Image
-        path: autotune_ui_image
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:text
       - description: Type of Kubernetes cluster (openshift, minikube, or kind)
         displayName: Cluster Type
         path: cluster_type
@@ -71,11 +61,6 @@ spec:
           Kruize is only ever deployed alongside the operator. Immutable.
         displayName: Namespace
         path: namespace
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:text
-      - description: Container image for Kruize Optimizer
-        displayName: Optimizer Image
-        path: optimizer_image
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:text
       version: v1alpha1

@@ -19,8 +19,8 @@ The e2e tests validate the complete Kruize operator deployment workflow on exist
 | `--cluster-type` | `kind` | Cluster type: `kind`, `minikube` or openshift                                                                                                        |
 | `--namespace` | Auto-detected | Target namespace for Kruize deployment<br>• kind/minikube: `monitoring`<br>• openshift: `openshift-tuning` <br>• Can be overridden to any custom namespace |
 | `--operator-image` | From Makefile | Operator image (reads IMAGE_TAG_BASE:VERSION from Makefile)                                                                                          |
-| `--kruize-image` | From YAML | Kruize/Autotune image (overrides `autotune_image` in CR)                                                                                             |
-| `--kruize-ui-image` | From YAML | Kruize UI image (overrides `autotune_ui_image` in CR)                                                                                                |
+| `--kruize-image` | Operator default | Operand Autotune image; set on the operator as `DEFAULT_AUTOTUNE_IMAGE` |
+| `--kruize-ui-image` | Operator default | Operand UI image; set on the operator as `DEFAULT_AUTOTUNE_UI_IMAGE` |
 
 ## Usage Examples
 

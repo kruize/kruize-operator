@@ -391,9 +391,10 @@ func GetProjectDir() (string, error) {
 	return wd, nil
 }
 
-// UpdateKruizeSampleYAML creates a temporary copy of v1alpha1_kruize.yaml with the specified cluster type, namespace, and optional images
+// UpdateKruizeSampleYAML creates a temporary copy of v1alpha1_kruize.yaml with the specified cluster type and namespace.
+// No images: the operator ignores the CR's image fields (pin them with DEFAULT_*_IMAGE).
 // Returns the path to the temporary file, which should be cleaned up by the caller
-func UpdateKruizeSampleYAML(clusterType, namespace, kruizeImage, kruizeUIImage string) (string, error) {
+func UpdateKruizeSampleYAML(clusterType, namespace string) (string, error) {
 	sourcePath := "config/samples/v1alpha1_kruize.yaml"
 
 	// Read the original file
@@ -419,18 +420,6 @@ func UpdateKruizeSampleYAML(clusterType, namespace, kruizeImage, kruizeUIImage s
 
 	// Update namespace
 	spec["namespace"] = namespace
-
-	// Update autotune_image if specified
-	if kruizeImage != "" {
-		spec["autotune_image"] = kruizeImage
-		fmt.Fprintf(GinkgoWriter, "Updated autotune_image to %s\n", kruizeImage)
-	}
-
-	// Update autotune_ui_image if specified
-	if kruizeUIImage != "" {
-		spec["autotune_ui_image"] = kruizeUIImage
-		fmt.Fprintf(GinkgoWriter, "Updated autotune_ui_image to %s\n", kruizeUIImage)
-	}
 
 	// Marshal the updated YAML back to bytes
 	updatedContent, err := yaml.Marshal(&yamlData)

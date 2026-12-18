@@ -38,34 +38,71 @@ The operator supports the following environment variables for configuration:
 |----------|-------------|---------|
 | `DEFAULT_AUTOTUNE_IMAGE` | Override the default Kruize Autotune container image | Built-in default |
 | `DEFAULT_AUTOTUNE_UI_IMAGE` | Override the default Kruize UI container image | Built-in default |
+| `DEFAULT_OPTIMIZER_IMAGE` | Override the default Kruize Optimizer container image | Built-in default |
 | `FINALIZER_TIMEOUT_SECONDS` | Timeout for finalizer cleanup operations (in seconds) | `30` |
 
-**Image Configuration Example:**
+#### Running custom operand images
+
+Operand images are chosen by the operator, not by the Kruize CR — the CR has no image
+fields. This is deliberate: the operand runs as `kruize-sa`, which holds cluster-wide
+grants, so choosing its image is a cluster-admin action rather than a CR-author one.
+(`spec.autotune_image`, `spec.autotune_ui_image` and `spec.optimizer_image` were removed;
+a CR that still sets one is rejected by the API server.)
+
+Set the three variables on the **operator deployment**. Pick the method that matches how
+the operator was installed.
+
+**Installed with `make deploy`** — either fill in the env block in
+`config/manager/manager.yaml` before deploying, or set it afterwards:
+
 ```sh
-# Use custom registry/versions
-export DEFAULT_AUTOTUNE_IMAGE="my-registry.io/kruize/autotune_operator:custom-tag"
-export DEFAULT_AUTOTUNE_UI_IMAGE="my-registry.io/kruize/kruize-ui:custom-tag"
+kubectl set env deployment/kruize-operator-controller-manager -n openshift-tuning \
+  DEFAULT_AUTOTUNE_IMAGE=my-registry.io/kruize/autotune_operator:custom-tag \
+  DEFAULT_AUTOTUNE_UI_IMAGE=my-registry.io/kruize/kruize-ui:custom-tag \
+  DEFAULT_OPTIMIZER_IMAGE=my-registry.io/kruize/kruize-optimizer:custom-tag
 ```
 
-These environment variables are checked once at operator startup. When the operator creates Kruize resources with empty `autotune_image` or `autotune_ui_image` fields in the CR spec, it uses these environment variable values (if set) or the built-in defaults. If the CR explicitly specifies image values, those take precedence over environment variables.
+**Installed from OperatorHub/OLM** — patch the Subscription, not the CSV, which OLM
+reconciles back:
+
+```sh
+oc -n openshift-tuning patch subscription <subscription-name> --type merge -p '{
+  "spec":{"config":{"env":[
+    {"name":"DEFAULT_AUTOTUNE_IMAGE","value":"my-registry.io/kruize/autotune_operator:custom-tag"},
+    {"name":"DEFAULT_AUTOTUNE_UI_IMAGE","value":"my-registry.io/kruize/kruize-ui:custom-tag"},
+    {"name":"DEFAULT_OPTIMIZER_IMAGE","value":"my-registry.io/kruize/kruize-optimizer:custom-tag"}]}}}'
+```
+
+**Running locally with `make run`** — plain shell environment:
+
+```sh
+DEFAULT_AUTOTUNE_IMAGE=my-registry.io/kruize/autotune_operator:custom-tag make run OVERLAY=local
+```
+
+The values are read when the operator builds the operand resources, so the manager pod
+must restart first (`kubectl set env` and the Subscription patch both trigger a rollout).
+Existing Kruize workloads are never modified in place — see [Upgrade note](#upgrade-note)
+for the delete-and-re-apply step.
+
+For images in a private registry, link the pull secret to the operand service account:
+`oc secrets link kruize-sa <secret> --for=pull`.
 
 **Finalizer Timeout Configuration:**
 
 The `FINALIZER_TIMEOUT_SECONDS` environment variable controls how long the operator waits for resource cleanup operations during CR deletion. This prevents the controller from hanging indefinitely due to network issues or API server problems.
 
-To configure this, set the environment variable before deploying the operator:
+Like the image variables, it is read from the operator's own environment, so set it on
+the deployment (exporting it in your shell before `make deploy` has no effect — kustomize
+does not read the shell):
 
 ```sh
 # Set a custom timeout of 60 seconds for finalizer operations
-export FINALIZER_TIMEOUT_SECONDS=60
-make deploy IMG=<registry>/kruize-operator:tag
+kubectl set env deployment/kruize-operator-controller-manager -n <namespace> \
+  FINALIZER_TIMEOUT_SECONDS=60
 ```
 
-Or add it to the operator deployment after installation by editing the deployment:
-
-```sh
-kubectl set env deployment/kruize-operator -n <namespace> FINALIZER_TIMEOUT_SECONDS=60
-```
+Add it to the `env:` block in `config/manager/manager.yaml` to bake it into every deploy,
+or to the Subscription's `spec.config.env` for an OperatorHub/OLM install.
 
 **What finalization actually deletes:** namespace-scoped resources carry owner
 references, so Kubernetes garbage-collects them. The finalizer only deletes what
@@ -151,6 +188,26 @@ kubectl describe kruize <name> -n <namespace>
 ```
 
 #### Upgrade note
+
+**Required after upgrading: delete and re-apply every Kruize resource.** The operator
+creates operands and does not modify them afterwards (the CSV declares
+`capabilities: Basic Install`), so a Deployment created by an earlier release keeps the
+image that release gave it — including an image chosen in the CR, which runs as
+`kruize-sa` and its cluster grants. Nothing changes until the CR is replaced. To check
+what a running operand is on:
+
+```sh
+kubectl -n openshift-tuning get deploy -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.template.spec.containers[*].image}{"\n"}{end}'
+```
+
+```sh
+kubectl -n openshift-tuning delete kruize <name>     # operands go with it, via owner references
+kubectl -n openshift-tuning apply -f config/samples/v1alpha1_kruize.yaml
+kubectl -n openshift-tuning get deployment kruize -o jsonpath='{.spec.template.spec.containers[0].image}'
+```
+
+The same step picks up new `DEFAULT_*_IMAGE` values; see
+[Running custom operand images](#running-custom-operand-images).
 
 If an earlier release deployed Kruize from a resource whose namespace (or
 `spec.namespace`) was not the operator's, that resource is no longer reconciled.

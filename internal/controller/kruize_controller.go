@@ -30,6 +30,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	// runtime for finding directorys
@@ -250,7 +251,7 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	err = r.waitForKruizePods(ctx, targetNamespace, 5*time.Minute)
 	if err != nil {
 		logger.Error(err, "Kruize pods not ready yet")
-		r.reportPendingPVCs(ctx, kruize, targetNamespace)
+		r.reportPendingDBClaim(ctx, kruize, targetNamespace)
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, err
 	}
 
@@ -258,35 +259,38 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
 }
 
-// reportPendingPVCs surfaces an unbound claim on the CR. The operator creates the
-// claim but not the volume behind it, so on a cluster with no default StorageClass
-// the claim stays Pending forever and the pods never start. Without this the only
-// symptom is a pod-readiness timeout that names nothing.
-func (r *KruizeReconciler) reportPendingPVCs(ctx context.Context, kruize *kruizev1alpha1.Kruize, namespace string) {
+// reportPendingDBClaim surfaces an unbound database claim on the CR. The operator
+// creates the claim but not the volume behind it, so on a cluster with no default
+// StorageClass the claim stays Pending forever and the pods never start. Without
+// this the only symptom is a pod-readiness timeout that names nothing.
+//
+// Only Kruize's own claim is looked at: another workload's Pending claim in this
+// namespace is not Kruize's problem to report, and naming it in an event would
+// leak it to anyone who can read the CR but not the claims.
+func (r *KruizeReconciler) reportPendingDBClaim(ctx context.Context, kruize *kruizev1alpha1.Kruize, namespace string) {
 	logger := log.FromContext(ctx)
 
-	// Everything in the operand namespace is ours, so no label filter: a claim
-	// renamed through spec.persistentVolumeClaim.name still gets reported.
-	pvcs := &corev1.PersistentVolumeClaimList{}
-	if err := r.List(ctx, pvcs, client.InNamespace(namespace)); err != nil {
-		logger.Error(err, "Failed to list PersistentVolumeClaims", "namespace", namespace)
+	name := utils.DBPersistentVolumeClaimName(&kruize.Spec, kruize.Spec.Cluster_type)
+	pvc := &corev1.PersistentVolumeClaim{}
+	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, pvc); err != nil {
+		if !errors.IsNotFound(err) {
+			logger.Error(err, "Failed to read the Kruize database claim", "name", name, "namespace", namespace)
+		}
 		return
 	}
 
-	for i := range pvcs.Items {
-		pvc := &pvcs.Items[i]
-		if pvc.Status.Phase != corev1.ClaimPending {
-			continue
-		}
-		provisioner := "the cluster's default StorageClass"
-		if pvc.Spec.StorageClassName != nil && *pvc.Spec.StorageClassName != "" {
-			provisioner = fmt.Sprintf("StorageClass %q", *pvc.Spec.StorageClassName)
-		}
-		msg := fmt.Sprintf("PersistentVolumeClaim %q is still Pending - %s has not provisioned a volume. Kruize cannot start until it binds.",
-			pvc.Name, provisioner)
-		logger.Info(msg)
-		r.event(kruize, "PersistentVolumeClaimPending", msg)
+	if pvc.Status.Phase != corev1.ClaimPending {
+		return
 	}
+
+	provisioner := "the cluster's default StorageClass"
+	if pvc.Spec.StorageClassName != nil && *pvc.Spec.StorageClassName != "" {
+		provisioner = fmt.Sprintf("StorageClass %q", *pvc.Spec.StorageClassName)
+	}
+	msg := fmt.Sprintf("PersistentVolumeClaim %q is still Pending - %s has not provisioned a volume. Kruize cannot start until it binds.",
+		pvc.Name, provisioner)
+	logger.Info(msg)
+	r.event(kruize, "PersistentVolumeClaimPending", msg)
 }
 
 // finalizeKruize cleans up all resources created by the operator
@@ -746,9 +750,19 @@ func (r *KruizeReconciler) reconcileClusterResource(ctx context.Context, obj cli
 // Helper for namespace scoped resources that get an owner reference
 func (r *KruizeReconciler) reconcileNamespacedResource(ctx context.Context, owner v1.Object, obj client.Object) error {
 	log := log.FromContext(ctx)
-	// Set the owner reference
-	if err := controllerutil.SetControllerReference(owner, obj, r.Scheme); err != nil {
-		return fmt.Errorf("Failed to set owner reference on %s %s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetName(), err)
+
+	// The database claim is deliberately left unowned. Owner references drive
+	// garbage collection, and a StorageClass with the usual Delete reclaim
+	// policy destroys the volume behind a deleted claim - so owning it would
+	// mean `kubectl delete kruize` silently discards the database. Workloads
+	// are cheap to recreate; the data is not. This also keeps a second CR's
+	// deletion from taking the running installation's data with it. The claim
+	// is left behind on uninstall and reused on reinstall; removing it is an
+	// admin decision (see the Storage section of the README).
+	if _, isClaim := obj.(*corev1.PersistentVolumeClaim); !isClaim {
+		if err := controllerutil.SetControllerReference(owner, obj, r.Scheme); err != nil {
+			return fmt.Errorf("Failed to set owner reference on %s %s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetName(), err)
+		}
 	}
 
 	found := obj.DeepCopyObject().(client.Object)

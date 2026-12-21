@@ -15,8 +15,6 @@ metadata:
             "name": "kruize-sample"
           },
           "spec": {
-            "autotune_image": "quay.io/kruize/autotune_operator:0.12",
-            "autotune_ui_image": "quay.io/kruize/kruize-ui:0.1.0",
             "cluster_type": "openshift",
             "kruize": {
               "resources": {
@@ -57,7 +55,6 @@ metadata:
               ]
             },
             "namespace": "openshift-tuning",
-            "optimizer_image": "quay.io/kruize/kruize-optimizer:0.0.2",
             "persistentVolume": {
               "accessModes": [
                 "ReadWriteMany"
@@ -96,7 +93,7 @@ metadata:
     capabilities: Basic Install
     categories: Monitoring, Developer Tools
     containerImage: quay.io/kruize/kruize-operator:0.0.8
-    createdAt: "2026-12-18T04:44:03Z"
+    createdAt: "2026-12-18T07:13:41Z"
     description: Resource optimization tool for Kubernetes workloads
     operatorframework.io/suggested-namespace: openshift-tuning
     operators.operatorframework.io/builder: operator-sdk-v1.42.2
@@ -139,16 +136,6 @@ spec:
         name: ""
         version: v1
       specDescriptors:
-      - description: Container image for Kruize Autotune
-        displayName: Autotune Image
-        path: autotune_image
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:text
-      - description: Container image for Kruize UI
-        displayName: Autotune UI Image
-        path: autotune_ui_image
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:text
       - description: Type of Kubernetes cluster (openshift, minikube, or kind)
         displayName: Cluster Type
         path: cluster_type
@@ -162,11 +149,6 @@ spec:
           Kruize is only ever deployed alongside the operator. Immutable.
         displayName: Namespace
         path: namespace
-        x-descriptors:
-        - urn:alm:descriptor:com.tectonic.ui:text
-      - description: Container image for Kruize Optimizer
-        displayName: Optimizer Image
-        path: optimizer_image
         x-descriptors:
         - urn:alm:descriptor:com.tectonic.ui:text
       version: v1alpha1

@@ -63,6 +63,15 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.namespace
+        # Operand images. A Kruize CR cannot choose them -- whatever it names is
+        # ignored -- so changing what runs under kruize-sa is a cluster-admin
+        # action. Unset means the versions pinned in internal/constants.
+        # - name: DEFAULT_AUTOTUNE_IMAGE
+        #   value: <registry>/autotune_operator:<tag>
+        # - name: DEFAULT_AUTOTUNE_UI_IMAGE
+        #   value: <registry>/kruize-ui:<tag>
+        # - name: DEFAULT_OPTIMIZER_IMAGE
+        #   value: <registry>/kruize-optimizer:<tag>
         ports:
           - containerPort: 8443
             name: metrics

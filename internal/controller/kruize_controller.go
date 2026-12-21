@@ -279,9 +279,6 @@ func (r *KruizeReconciler) finalizeKruize(ctx context.Context, kruize *kruizev1a
 	// Create a generator to get the resource names
 	k8sObjectGenerator := utils.NewKruizeResourceGenerator(
 		kruize.Spec.Namespace,
-		kruize.Spec.Autotune_image,
-		kruize.Spec.Autotune_ui_image,
-		kruize.Spec.Optimizer_image,
 		clusterType,
 		&kruize.Spec,
 		ctx,
@@ -500,9 +497,9 @@ func (r *KruizeReconciler) deployKruize(ctx context.Context, kruize *kruizev1alp
 	logger.Info("Deploying Kruize",
 		"cluster_type", kruize.Spec.Cluster_type,
 		"namespace", kruize.Spec.Namespace,
-		"autotune_image", kruize.Spec.Autotune_image,
-		"autotune_ui_image", kruize.Spec.Autotune_ui_image,
-		"optimizer_image", kruize.Spec.Optimizer_image)
+		"operand_autotune_image", constants.GetDefaultAutotuneImage(),
+		"operand_ui_image", constants.GetDefaultUIImage(),
+		"operand_optimizer_image", constants.GetDefaultOptimizerImage())
 
 	// Normalize and validate cluster type (case-insensitive)
 	cluster_type := kruize.Spec.Cluster_type
@@ -624,9 +621,6 @@ func (r *KruizeReconciler) deployKruizeComponents(ctx context.Context, namespace
 
 	k8sObjectGenerator := utils.NewKruizeResourceGenerator(
 		namespace,
-		kruize.Spec.Autotune_image,
-		kruize.Spec.Autotune_ui_image,
-		kruize.Spec.Optimizer_image,
 		clusterType,
 		&kruize.Spec,
 		ctx,
@@ -729,6 +723,9 @@ func (r *KruizeReconciler) reconcileNamespacedResource(ctx context.Context, owne
 		}
 		return fmt.Errorf("Failed to get namespace scoped resource %s %s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetName(), err)
 	}
+
+	// Create-only by design. An operand already running a CR-chosen image keeps
+	// it until the CR is deleted and re-applied; see the upgrade note.
 	return nil
 }
 

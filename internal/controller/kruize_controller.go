@@ -497,10 +497,9 @@ func (r *KruizeReconciler) deployKruize(ctx context.Context, kruize *kruizev1alp
 	logger.Info("Deploying Kruize",
 		"cluster_type", kruize.Spec.Cluster_type,
 		"namespace", kruize.Spec.Namespace,
-		"autotune_image", constants.GetDefaultAutotuneImage(),
-		"autotune_ui_image", constants.GetDefaultUIImage(),
-		"optimizer_image", constants.GetDefaultOptimizerImage())
-
+		"operand_autotune_image", constants.GetDefaultAutotuneImage(),
+		"operand_ui_image", constants.GetDefaultUIImage(),
+		"operand_optimizer_image", constants.GetDefaultOptimizerImage())
 
 	// Normalize and validate cluster type (case-insensitive)
 	cluster_type := kruize.Spec.Cluster_type

@@ -46,8 +46,10 @@ The operator supports the following environment variables for configuration:
 Operand images are chosen by the operator, not by the Kruize CR — the CR has no image
 fields. This is deliberate: the operand runs as `kruize-sa`, which holds cluster-wide
 grants, so choosing its image is a cluster-admin action rather than a CR-author one.
-(`spec.autotune_image`, `spec.autotune_ui_image` and `spec.optimizer_image` were removed;
-a CR that still sets one is rejected by the API server.)
+(`spec.autotune_image`, `spec.autotune_ui_image` and `spec.optimizer_image` were removed
+from the CRD. Depending on the client, a CR that still sets one is either rejected
+(`kubectl` strict validation) or has the field silently dropped. Either way it has no
+effect.)
 
 Set the three variables on the **operator deployment**. Pick the method that matches how
 the operator was installed.

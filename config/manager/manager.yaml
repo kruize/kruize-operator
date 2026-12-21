@@ -67,11 +67,11 @@ spec:
         # ignored -- so changing what runs under kruize-sa is a cluster-admin
         # action. Unset means the versions pinned in internal/constants.
         # - name: DEFAULT_AUTOTUNE_IMAGE
-        #   value: quay.io/kruize/autotune_operator:0.12
+        #   value: <registry>/autotune_operator:<tag>
         # - name: DEFAULT_AUTOTUNE_UI_IMAGE
-        #   value: quay.io/kruize/kruize-ui:0.1.0
+        #   value: <registry>/kruize-ui:<tag>
         # - name: DEFAULT_OPTIMIZER_IMAGE
-        #   value: quay.io/kruize/kruize-optimizer:0.0.2
+        #   value: <registry>/kruize-optimizer:<tag>
         ports:
           - containerPort: 8443
             name: metrics

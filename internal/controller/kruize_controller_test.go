@@ -205,7 +205,6 @@ func expectNoResourcesOwnedBy(ctx context.Context, owner *kruizev1alpha1.Kruize,
 	}
 }
 
-// findContainerByName is a helper function to find a specific container by name in a container list
 // expectOperandImageDefaults asserts that every operand container carrying a
 // configurable image runs the operator's choice, whatever the CR asked for.
 func expectOperandImageDefaults(resources []client.Object) {
@@ -234,6 +233,7 @@ func expectOperandImageDefaults(resources []client.Object) {
 		"expected to find the operand containers to check")
 }
 
+// findContainerByName is a helper function to find a specific container by name in a container list
 func findContainerByName(containers []corev1.Container, name string) *corev1.Container {
 	for i := range containers {
 		if containers[i].Name == name {
@@ -338,8 +338,8 @@ var _ = Describe("Kruize Controller", func() {
 						Namespace: "default",
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
-						Cluster_type:      clusterType,
-						Namespace:         "default",
+						Cluster_type: clusterType,
+						Namespace:    "default",
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -375,8 +375,8 @@ var _ = Describe("Kruize Controller", func() {
 						Namespace: "default",
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
-						Cluster_type:      clusterType,
-						Namespace:         "default",
+						Cluster_type: clusterType,
+						Namespace:    "default",
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -419,8 +419,8 @@ var _ = Describe("Kruize Controller", func() {
 						Namespace: "default",
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
-						Cluster_type:      clusterType,
-						Namespace:         "default",
+						Cluster_type: clusterType,
+						Namespace:    "default",
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -457,8 +457,8 @@ var _ = Describe("Kruize Controller", func() {
 						Namespace: "default",
 					},
 					Spec: kruizev1alpha1.KruizeSpec{
-						Cluster_type:      clusterType,
-						Namespace:         "default",
+						Cluster_type: clusterType,
+						Namespace:    "default",
 					},
 				}
 				Expect(k8sClient.Create(ctx, kruize)).To(Succeed())
@@ -653,7 +653,7 @@ var _ = Describe("Kruize Controller", func() {
 		It("should not run cleanup when deleting a CR that targets another namespace", func() {
 			// Fixed-name cluster-scoped resources are shared by every Kruize install, so a
 			// CR that was never deployed must not be allowed to delete them on its way out.
-			generator := utils.NewKruizeResourceGenerator("some-other-namespace", 
+			generator := utils.NewKruizeResourceGenerator("some-other-namespace",
 				constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
 			shared := generator.ClusterScopedResources()[0]
 			Expect(k8sClient.Create(ctx, shared)).To(Succeed())
@@ -757,12 +757,6 @@ var _ = Describe("Kruize Controller", func() {
 			namespacedResources := append(coreResources, optimizerResources...)
 			Expect(namespacedResources).NotTo(BeEmpty())
 			Expect(len(namespacedResources)).To(BeNumerically(">", 0))
-		})
-
-		It("should use default images when not specified", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
-			Expect(generator.Autotune_image).To(Equal(constants.GetDefaultAutotuneImage()))
-			Expect(generator.Autotune_ui_image).To(Equal(constants.GetDefaultUIImage()))
 		})
 
 		It("should run the operator's images, whatever the CR holds", func() {

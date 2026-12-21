@@ -171,7 +171,7 @@ jobs:
             echo "needs_ui_update=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Update kruize_images.go and sample YAML
+      - name: Update kruize_images.go
         if: steps.update-check.outputs.needs_update == 'true'
         id: update-files
         run: |
@@ -183,23 +183,19 @@ jobs:
           # Update Autotune version if needed
           if [ "$NEEDS_AUTOTUNE_UPDATE" = "true" ]; then
             sed -i "s/defaultAutotuneImageTag = \"[^\"]*\"/defaultAutotuneImageTag = \"$KRUIZE_VERSION\"/" internal/constants/kruize_images.go
-            sed -i "s|autotune_image: \"quay.io/kruize/autotune_operator:[^\"]*\"|autotune_image: \"quay.io/kruize/autotune_operator:$KRUIZE_VERSION\"|" config/samples/v1alpha1_kruize.yaml
             echo "Updated Autotune version to $KRUIZE_VERSION"
           fi
           
           # Update UI version if needed
           if [ "$NEEDS_UI_UPDATE" = "true" ]; then
             sed -i "s/defaultUIImageTag = \"[^\"]*\"/defaultUIImageTag = \"$UI_VERSION\"/" internal/constants/kruize_images.go
-            sed -i "s|autotune_ui_image: \"quay.io/kruize/kruize-ui:[^\"]*\"|autotune_ui_image: \"quay.io/kruize/kruize-ui:$UI_VERSION\"|" config/samples/v1alpha1_kruize.yaml
             echo "Updated UI version to $UI_VERSION"
           fi
 
-          # Get base64 encoded content of updated files
+          # Get base64 encoded content of the updated file
           KRUIZE_IMAGES_CONTENT=$(base64 -w 0 internal/constants/kruize_images.go)
-          SAMPLE_YAML_CONTENT=$(base64 -w 0 config/samples/v1alpha1_kruize.yaml)
-          
+
           echo "kruize_images_content=$KRUIZE_IMAGES_CONTENT" >> $GITHUB_OUTPUT
-          echo "sample_yaml_content=$SAMPLE_YAML_CONTENT" >> $GITHUB_OUTPUT
 
       - name: Create branch and commit using GitHub API
         if: steps.update-check.outputs.needs_update == 'true'
@@ -272,7 +268,7 @@ jobs:
             exit 1
           fi
           
-          # Create blobs for updated files
+          # Create blob for the updated file
           KRUIZE_IMAGES_BLOB=$(curl -s -X POST -H "Authorization: token $GH_TOKEN" \
             -H "Content-Type: application/json" \
             "https://api.github.com/repos/$REPO/git/blobs" \
@@ -283,25 +279,14 @@ jobs:
             exit 1
           fi
 
-          SAMPLE_YAML_BLOB=$(curl -s -X POST -H "Authorization: token $GH_TOKEN" \
-            -H "Content-Type: application/json" \
-            "https://api.github.com/repos/$REPO/git/blobs" \
-            -d "{\"content\":\"${{ steps.update-files.outputs.sample_yaml_content }}\",\"encoding\":\"base64\"}" | jq -r '.sha')
-          
-          if [ -z "$SAMPLE_YAML_BLOB" ] || [ "$SAMPLE_YAML_BLOB" = "null" ]; then
-            echo "Error: Failed to create blob for v1alpha1_kruize.yaml"
-            exit 1
-          fi
-          
-          # Create a new tree with updated files
+          # Create a new tree with the updated file
           NEW_TREE=$(curl -s -X POST -H "Authorization: token $GH_TOKEN" \
             -H "Content-Type: application/json" \
             "https://api.github.com/repos/$REPO/git/trees" \
             -d "{
               \"base_tree\":\"$BASE_TREE_SHA\",
               \"tree\":[
-                {\"path\":\"internal/constants/kruize_images.go\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$KRUIZE_IMAGES_BLOB\"},
-                {\"path\":\"config/samples/v1alpha1_kruize.yaml\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$SAMPLE_YAML_BLOB\"}
+                {\"path\":\"internal/constants/kruize_images.go\",\"mode\":\"100644\",\"type\":\"blob\",\"sha\":\"$KRUIZE_IMAGES_BLOB\"}
               ]
             }" | jq -r '.sha')
           

@@ -374,7 +374,7 @@ func (g *KruizeResourceGenerator) ClusterScopedResources() []client.Object {
 // Deploy these first and wait for Kruize to be ready before deploying optimizer.
 func (g *KruizeResourceGenerator) CoreNamespacedResources() []client.Object {
 	objects := []client.Object{
-		g.kruizeDBPersistentVolumeClaim(),
+		g.dbPersistentVolumeClaim(DefaultOpenShiftPVCName),
 		g.kruizeDBDeployment(),
 		g.kruizeDBService(),
 		g.kruizeDeployment(),
@@ -440,11 +440,6 @@ func (g *KruizeResourceGenerator) generateRoute(name, serviceName, targetPort st
 			WildcardPolicy: routev1.WildcardPolicyNone,
 		},
 	}
-}
-
-// kruizeDBPersistentVolumeClaim generates the PersistentVolumeClaim for the Kruize database.
-func (g *KruizeResourceGenerator) kruizeDBPersistentVolumeClaim() *corev1.PersistentVolumeClaim {
-	return g.dbPersistentVolumeClaim(DefaultOpenShiftPVCName)
 }
 
 // kruizeConfigMap generates the main ConfigMap for Kruize.
@@ -1044,11 +1039,6 @@ func (g *KruizeResourceGenerator) kruizeUINginxService() *corev1.Service {
 // Kind/Minikube Resources (from minikube/kind YAML)
 // ============================================================================
 
-// kruizeDBPersistentVolumeClaimKubernetes generates PVC for Kind/Minikube/Kubernetes
-func (g *KruizeResourceGenerator) kruizeDBPersistentVolumeClaimKubernetes() *corev1.PersistentVolumeClaim {
-	return g.dbPersistentVolumeClaim(DefaultKubernetesPVCName)
-}
-
 // kruizeDBDeploymentKubernetes generates DB deployment for Kind/Minikube with init container
 func (g *KruizeResourceGenerator) kruizeDBDeploymentKubernetes() *appsv1.Deployment {
 	replicas := int32(1)
@@ -1509,7 +1499,7 @@ func (g *KruizeResourceGenerator) KubernetesClusterScopedResources() []client.Ob
 // Deploy these first and wait for Kruize to be ready before deploying optimizer.
 func (g *KruizeResourceGenerator) CoreKubernetesNamespacedResources() []client.Object {
 	return []client.Object{
-		g.kruizeDBPersistentVolumeClaimKubernetes(),
+		g.dbPersistentVolumeClaim(DefaultKubernetesPVCName),
 		g.kruizeToPrometheusNetworkPolicy(),
 		g.kruizeDBDeploymentKubernetes(),
 		g.kruizeDBService(),

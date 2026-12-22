@@ -176,13 +176,10 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, reconcile.TerminalError(err)
 	}
 
-	// Only one Kruize CR is honoured per namespace. Every CR generates the same
-	// fixed resource names, so a second one would adopt the first's deployment,
-	// and deleting it would take the first's PV and StorageClass with it. Oldest
-	// deployable CR wins; a loser is stripped of its finalizer so it can never
-	// run cleanup against the shared resources. This runs on the deletion path
-	// too: a loser owns nothing, so finalizing it would delete the active
-	// installation's cluster-scoped resources, which share its fixed names.
+	// One Kruize CR per namespace: they all generate the same fixed names, so a
+	// second CR would adopt the first's deployments, services and claim. Oldest
+	// wins; a loser loses its finalizer so it can never clean up shared resources,
+	// on the deletion path too.
 	active, err := r.activeKruize(ctx, kruize)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -289,7 +286,8 @@ func (r *KruizeReconciler) reportPendingDBClaim(ctx context.Context, kruize *kru
 	if pvc.Spec.StorageClassName != nil && *pvc.Spec.StorageClassName != "" {
 		provisioner = fmt.Sprintf("StorageClass %q", *pvc.Spec.StorageClassName)
 	}
-	msg := fmt.Sprintf("PersistentVolumeClaim %q is still Pending - %s has not provisioned a volume. Kruize cannot start until it binds.",
+	msg := fmt.Sprintf("PersistentVolumeClaim %q is still Pending - %s has not provisioned a volume. "+
+		"On a WaitForFirstConsumer StorageClass, check the kruize-db pod's events first.",
 		pvc.Name, provisioner)
 	logger.Info(msg)
 	r.event(kruize, "PersistentVolumeClaimPending", msg)
@@ -333,7 +331,9 @@ func (r *KruizeReconciler) finalizeKruize(ctx context.Context, kruize *kruizev1a
 
 	logger.Info("Namespace-scoped resources will be automatically deleted by Kubernetes garbage collection via OwnerReferences")
 
-	// List of cluster-scoped resources to delete
+	// Both generators return empty - the operator creates no cluster-scoped
+	// objects. Kept only because CRs from earlier releases still carry the
+	// finalizer; dropping this would strand them undeletable.
 	var clusterScopedResources []client.Object
 	if clusterType == constants.ClusterTypeOpenShift {
 		clusterScopedResources = k8sObjectGenerator.ClusterScopedResources()

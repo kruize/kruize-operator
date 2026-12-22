@@ -223,11 +223,20 @@ points `PGDATA` at `/var/lib/postgresql/data/pgdata` inside it. The database pod
 therefore needs no `volumes` or `volumeMounts` in the resource, and
 `spec.kruize-db` no longer accepts them.
 
-**The size is fixed at creation.** Reconcile creates the claim and does not modify
-it afterwards, so raising
-`spec.persistentVolumeClaim.resources.requests.storage` on an existing install has
-no effect. Grow the claim directly, which works only where the StorageClass sets
-`allowVolumeExpansion: true` (`gp3-csi` on OpenShift does; kind's `standard` does
+**The claim is fixed at creation.** It is created once, never reconciled, and has no
+owner reference, so it outlives the Kruize resource — deleting the resource cannot
+destroy the database. So once the claim exists, **every** `spec.persistentVolumeClaim`
+field is ignored: `storageClassName` and `accessModes` as much as the size, and a later
+resource silently reuses it. To change any of them, delete the claim — on a
+`Delete`-reclaim StorageClass, the default on most clusters, that destroys the database
+with it:
+
+```sh
+kubectl get pv -o custom-columns=NAME:.metadata.name,RECLAIM:.spec.persistentVolumeReclaimPolicy,CLAIM:.spec.claimRef.name
+```
+
+To grow it instead, resize the claim directly. That works only where the StorageClass
+sets `allowVolumeExpansion: true` (`gp3-csi` on OpenShift does; kind's `standard` does
 not):
 
 ```sh
@@ -260,6 +269,16 @@ what a running operand is on:
 
 ```sh
 kubectl -n openshift-tuning get deploy -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.template.spec.containers[*].image}{"\n"}{end}'
+```
+
+This leaves the claim behind, by design. An install from an earlier release therefore
+keeps its old `manual`-class volume and reuses it. To start clean on the default class,
+delete the claim first — check its reclaim policy above, since `Delete` takes the
+database with it. The claim stays `Terminating` until nothing mounts it, so remove the
+Kruize resource first:
+
+```sh
+kubectl -n openshift-tuning delete pvc kruize-db-pv-claim
 ```
 
 ```sh

@@ -81,6 +81,37 @@ For examples of running Kruize and the operator, see [kruize-demos](https://gith
    >- Set `cluster_type: "minikube"` or `cluster_type: "kind"`
    >- Set `namespace: "monitoring"` (instead of `"openshift-tuning"`)
 
+5. Label the pods of the workloads you want optimized. The label belongs on the pod
+   template, so every pod the workload creates carries it:
+
+   ```yaml
+   apiVersion: apps/v1
+   kind: Deployment
+   spec:
+     template:
+       metadata:
+         labels:
+           ibm.runtimes.intelligence.monitoring: "true"
+   ```
+
+   For a workload that is already running — this rolls the pods:
+
+   ```sh
+   kubectl patch deployment <name> -n <namespace> -p \
+     '{"spec":{"template":{"metadata":{"labels":{"ibm.runtimes.intelligence.monitoring":"true"}}}}}'
+   ```
+
+   Confirm the pods came back labelled:
+
+   ```sh
+   kubectl get pods -n <namespace> -l ibm.runtimes.intelligence.monitoring=true
+   ```
+
+   > **Important**: a workload is only picked up for optimization once its **pods**
+   > carry this label, and nothing fails or warns if they do not. `kubectl label
+   > deployment` does not achieve this — it labels the Deployment object only, leaving
+   > the pods unlabelled.
+
 For platform options, the upgrade step and uninstalling, see
 [Deployment](docs/deployment.md).
 

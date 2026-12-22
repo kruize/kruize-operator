@@ -12,7 +12,7 @@ LABEL operators.operatorframework.io.metrics.mediatype.v1=metrics+v1
 LABEL operators.operatorframework.io.metrics.project_layout=go.kubebuilder.io/v4
 
 # OpenShift labels.
-LABEL com.redhat.openshift.versions="v4.10-v4.20"
+LABEL com.redhat.openshift.versions="v4.12"
 
 # Labels for testing.
 LABEL operators.operatorframework.io.test.mediatype.v1=scorecard+v1

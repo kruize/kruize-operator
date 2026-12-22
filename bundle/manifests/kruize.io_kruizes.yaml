@@ -143,16 +143,11 @@ spec:
                         properties:
                           storage:
                             description: |-
-                              Storage size for the Kruize database claim, as a Kubernetes quantity
-                              (e.g. "500Mi", "1Gi", "2Ti"). The pattern is the Kubernetes quantity
-                              grammar narrowed to strictly positive values, so a malformed, zero or
-                              negative size is rejected at admission rather than silently falling back
-                              to the default. A character-class approximation is not enough here:
-                              "1.2.3Gi", "1Gii", "1mi", "5e" and "1.." all look plausible and all fail
-                              resource.ParseQuantity.
-                              How much an editor may actually provision is a cluster policy, not an
-                              operator one: set a ResourceQuota on requests.storage in the operator's
-                              namespace to bound it.
+                              Storage size for the Kruize database claim (e.g. "500Mi", "1Gi", "2Ti").
+                              The pattern is the Kubernetes quantity grammar restricted to positive
+                              values, so malformed, zero and negative sizes are rejected at admission
+                              instead of falling back to the default. Bound how large it may be with a
+                              ResourceQuota on requests.storage; that is cluster policy, not ours.
                             pattern: ^\+?(([0-9]*[1-9][0-9]*(\.[0-9]*)?)|([0-9]+\.[0-9]*[1-9][0-9]*)|(\.[0-9]*[1-9][0-9]*))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?[0-9]+))?$
                             type: string
                         type: object

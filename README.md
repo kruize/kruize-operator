@@ -202,9 +202,10 @@ provisions the volume, so the cluster needs one — name a different class with
 `spec.persistentVolumeClaim.storageClassName`, and set the size with
 `spec.persistentVolumeClaim.resources.requests.storage` (default `1Gi`).
 
-`spec.persistentVolumeClaim.resources.requests.storage` takes any valid
-Kubernetes quantity — the CRD checks the format, not the magnitude, since how
-large a Kruize database may grow is a cluster decision. The cluster provisions
+`spec.persistentVolumeClaim.resources.requests.storage` takes any positive
+Kubernetes quantity — the CRD rejects malformed, zero and negative sizes at
+admission, but not large ones, since how large a Kruize database may grow is a
+cluster decision. The cluster provisions
 whatever the claim asks for, so on a cluster where anyone other than a
 cluster-admin can edit Kruize resources, bound it with a quota in the operator's
 namespace:
@@ -271,18 +272,23 @@ what a running operand is on:
 kubectl -n openshift-tuning get deploy -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.template.spec.containers[*].image}{"\n"}{end}'
 ```
 
-This leaves the claim behind, by design. An install from an earlier release therefore
-keeps its old `manual`-class volume and reuses it. To start clean on the default class,
-delete the claim first — check its reclaim policy above, since `Delete` takes the
-database with it. The claim stays `Terminating` until nothing mounts it, so remove the
-Kruize resource first:
+This leaves the claim behind, by design, so an install from an earlier release keeps its
+old `manual`-class volume and reuses it. Remove the Kruize resource, then optionally the
+claim, then re-apply:
+
+```sh
+kubectl -n openshift-tuning delete kruize <name>     # operands go with it, via owner references
+```
+
+Only to start clean on the default class, and only after checking the reclaim policy
+above — on `Delete` this destroys the database. The claim cannot go before the resource:
+it stays `Terminating` while any pod still mounts it.
 
 ```sh
 kubectl -n openshift-tuning delete pvc kruize-db-pv-claim
 ```
 
 ```sh
-kubectl -n openshift-tuning delete kruize <name>     # operands go with it, via owner references
 kubectl -n openshift-tuning apply -f config/samples/v1alpha1_kruize.yaml
 kubectl -n openshift-tuning get deployment kruize -o jsonpath='{.spec.template.spec.containers[0].image}'
 ```

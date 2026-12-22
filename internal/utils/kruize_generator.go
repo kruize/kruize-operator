@@ -227,23 +227,29 @@ func (g *KruizeResourceGenerator) getKruizeResources() corev1.ResourceRequiremen
 	}
 }
 
-// Data directory of the postgres image each platform runs. The two images put
-// PGDATA in different places, so the mount path is not one value.
+// Where the database claim is mounted, and where postgres is told to put its
+// data. Both platforms run the same image, so there is one pair of values.
+//
+// dbPGDataPath must stay *inside* dbMountPath, or postgres writes to the
+// container filesystem and the claim holds nothing - the database then starts
+// empty after every restart, with no error to show for it. It must also be a
+// subdirectory rather than the mount root: mounting a filesystem creates
+// lost+found there, and postgres refuses to initialise a non-empty directory.
 const (
-	openShiftDBMountPath  = "/var/lib/pgsql/data"
-	kubernetesDBMountPath = "/var/lib/postgresql/data"
+	dbMountPath  = "/var/lib/postgresql/data"
+	dbPGDataPath = dbMountPath + "/pgdata"
 )
 
-// dbVolumeMounts mounts the database volume at the given data directory.
+// dbVolumeMounts mounts the database claim at the postgres data directory.
 //
 // Not CR-configurable. The claim the operator creates is the only volume the
 // database pod needs, and where postgres expects it is a property of the image,
 // not a deployment choice - a CR that got it wrong would start a database on an
 // empty directory. The claim's name, size, class and access modes are settable
 // through spec.persistentVolumeClaim.
-func dbVolumeMounts(mountPath string) []corev1.VolumeMount {
+func dbVolumeMounts() []corev1.VolumeMount {
 	return []corev1.VolumeMount{
-		{Name: "kruize-db-storage", MountPath: mountPath},
+		{Name: "kruize-db-storage", MountPath: dbMountPath},
 	}
 }
 
@@ -580,13 +586,13 @@ func (g *KruizeResourceGenerator) kruizeDBDeployment() *appsv1.Deployment {
 								{Name: "POSTGRES_PASSWORD", Value: "admin"},
 								{Name: "POSTGRES_USER", Value: "admin"},
 								{Name: "POSTGRES_DB", Value: "kruizeDB"},
-								{Name: "PGDATA", Value: "/var/lib/pg_data"},
+								{Name: "PGDATA", Value: dbPGDataPath},
 							},
 							Resources: g.getDBResources(),
 							Ports: []corev1.ContainerPort{
 								{ContainerPort: 5432},
 							},
-							VolumeMounts: dbVolumeMounts(openShiftDBMountPath),
+							VolumeMounts: dbVolumeMounts(),
 						},
 					},
 					Volumes: g.dbVolumes(DefaultOpenShiftPVCName),
@@ -1085,13 +1091,13 @@ func (g *KruizeResourceGenerator) kruizeDBDeploymentKubernetes() *appsv1.Deploym
 								{Name: "POSTGRES_PASSWORD", Value: "admin"},
 								{Name: "POSTGRES_USER", Value: "admin"},
 								{Name: "POSTGRES_DB", Value: "kruizeDB"},
-								{Name: "PGDATA", Value: "/var/lib/postgresql/data/pgdata"},
+								{Name: "PGDATA", Value: dbPGDataPath},
 							},
 							Resources: g.getDBResources(),
 							Ports: []corev1.ContainerPort{
 								{ContainerPort: 5432},
 							},
-							VolumeMounts: dbVolumeMounts(kubernetesDBMountPath),
+							VolumeMounts: dbVolumeMounts(),
 						},
 					},
 					Volumes: g.dbVolumes(DefaultKubernetesPVCName),

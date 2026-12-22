@@ -1290,19 +1290,21 @@ var _ = Describe("Kruize Controller", func() {
 			}
 		})
 
-		It("mounts the generated claim at the data directory of the platform's postgres image", func() {
-			// The CR cannot name the volume or its mount path, so the operator has
-			// to get both right on its own: a wrong claim name leaves the pod
-			// Pending, a wrong path starts postgres on an empty directory.
+		It("writes the database onto the claim, not the container filesystem", func() {
+			// PGDATA has to land inside the mounted claim. When it does not,
+			// postgres writes to the container's own filesystem and the claim stays
+			// empty, so the database starts blank after every restart and nothing
+			// reports an error. It also has to be a subdirectory of the mount:
+			// mounting a filesystem creates lost+found at its root, and postgres
+			// will not initialise a non-empty directory.
 			for _, tc := range []struct {
 				clusterType string
 				claimName   string
-				mountPath   string
 				resources   func(*utils.KruizeResourceGenerator) []client.Object
 			}{
-				{constants.ClusterTypeOpenShift, "kruize-db-pv-claim", "/var/lib/pgsql/data",
+				{constants.ClusterTypeOpenShift, "kruize-db-pv-claim",
 					(*utils.KruizeResourceGenerator).CoreNamespacedResources},
-				{constants.ClusterTypeMinikube, "kruize-db-pvc", "/var/lib/postgresql/data",
+				{constants.ClusterTypeMinikube, "kruize-db-pvc",
 					(*utils.KruizeResourceGenerator).CoreKubernetesNamespacedResources},
 			} {
 				generator := utils.NewKruizeResourceGenerator("test-namespace", tc.clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
@@ -1315,10 +1317,21 @@ var _ = Describe("Kruize Controller", func() {
 					"the database volume must come from a claim, not the node")
 				Expect(volumes[0].PersistentVolumeClaim.ClaimName).To(Equal(tc.claimName))
 
-				mounts := getContainer(deployment, "kruize-db").VolumeMounts
+				container := getContainer(deployment, "kruize-db")
+				mounts := container.VolumeMounts
 				Expect(mounts).To(HaveLen(1))
 				Expect(mounts[0].Name).To(Equal(volumes[0].Name), "the mount must reference the pod's volume")
-				Expect(mounts[0].MountPath).To(Equal(tc.mountPath))
+
+				var pgData string
+				for _, env := range container.Env {
+					if env.Name == "PGDATA" {
+						pgData = env.Value
+					}
+				}
+				Expect(pgData).NotTo(BeEmpty(), "PGDATA must be set on %s", tc.clusterType)
+				Expect(pgData).To(HavePrefix(mounts[0].MountPath+"/"),
+					"PGDATA %q is outside the mounted claim %q on %s - postgres would write to the container filesystem and the database would not survive a restart",
+					pgData, mounts[0].MountPath, tc.clusterType)
 			}
 		})
 

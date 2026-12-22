@@ -89,9 +89,9 @@ type KruizeAppConfig struct {
 // KruizeDBConfig defines configuration for Kruize database
 //
 // The database pod's volumes and mounts are not configurable here. The operator
-// mounts the claim it creates at the data directory of the postgres image the
-// platform runs; name, size, storage class and access modes for that claim are
-// set through spec.persistentVolumeClaim.
+// mounts the claim it creates at the postgres data directory; name, size,
+// storage class and access modes for that claim are set through
+// spec.persistentVolumeClaim.
 type KruizeDBConfig struct {
 	// Resource requirements
 	// +optional

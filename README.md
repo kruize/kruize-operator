@@ -217,11 +217,11 @@ kubectl -n openshift-tuning create quota kruize-storage \
 A request over the quota leaves the claim Pending, which the operator reports as
 `PersistentVolumeClaimPending` on the resource.
 
-Where the volume is mounted is not configurable. The operator mounts the claim at
-the data directory of the postgres image the platform runs — `/var/lib/pgsql/data`
-on OpenShift, `/var/lib/postgresql/data` on Kubernetes — so the database pod needs
-no `volumes` or `volumeMounts` in the resource, and `spec.kruize-db` no longer
-accepts them.
+Where the volume is mounted is not configurable. Both platforms run the same
+postgres image, so the operator mounts the claim at `/var/lib/postgresql/data` and
+points `PGDATA` at `/var/lib/postgresql/data/pgdata` inside it. The database pod
+therefore needs no `volumes` or `volumeMounts` in the resource, and
+`spec.kruize-db` no longer accepts them.
 
 **The size is fixed at creation.** Reconcile creates the claim and does not modify
 it afterwards, so raising

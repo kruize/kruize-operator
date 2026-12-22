@@ -26,7 +26,7 @@ spec:
         storage: "1Gi"
     labels:
       app: "kruize-db"
-  
+
   # Database resource configuration
   kruize-db:
     resources:
@@ -36,18 +36,10 @@ spec:
       limits:
         memory: "100Mi"
         cpu: "0.5"
-    
-    # Volume mount configuration (container-level)
-    volumeMounts:
-      - name: "kruize-db-storage"
-        mountPath: "/var/lib/pgsql/data"
-    
-    # Volume configuration (pod-level)
-    volumes:
-      - name: "kruize-db-storage"
-        persistentVolumeClaim:
-          claimName: "kruize-db-pv-claim"
-  
+    # The database volume is mounted by the operator, at the data directory of
+    # the postgres image this platform runs. Configure the claim itself above,
+    # under persistentVolumeClaim.
+
   # Kruize application resource configuration
   kruize:
     resources:

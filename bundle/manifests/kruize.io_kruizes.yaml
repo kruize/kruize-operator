@@ -100,47 +100,6 @@ spec:
                             type: string
                         type: object
                     type: object
-                  volumeMounts:
-                    description: Volume mounts for the container
-                    items:
-                      description: VolumeMount describes a mounting of a Volume within
-                        a container
-                      properties:
-                        mountPath:
-                          description: Path within the container at which the volume
-                            should be mounted
-                          type: string
-                        name:
-                          description: Name of the volume to mount
-                          type: string
-                      required:
-                      - mountPath
-                      - name
-                      type: object
-                    type: array
-                  volumes:
-                    description: Volumes for the pod
-                    items:
-                      description: Volume represents a named volume in a pod
-                      properties:
-                        name:
-                          description: Name of the volume
-                          type: string
-                        persistentVolumeClaim:
-                          description: PersistentVolumeClaim represents a reference
-                            to a PersistentVolumeClaim
-                          properties:
-                            claimName:
-                              description: ClaimName is the name of the PVC in the
-                                same namespace
-                              type: string
-                          required:
-                          - claimName
-                          type: object
-                      required:
-                      - name
-                      type: object
-                    type: array
                 type: object
               namespace:
                 description: |-

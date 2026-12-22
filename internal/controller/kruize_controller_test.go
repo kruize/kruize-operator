@@ -1289,6 +1289,54 @@ var _ = Describe("Kruize Controller", func() {
 				Expect(pvc.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}))
 			}
 		})
+
+		It("mounts the generated claim at the data directory of the platform's postgres image", func() {
+			// The CR cannot name the volume or its mount path, so the operator has
+			// to get both right on its own: a wrong claim name leaves the pod
+			// Pending, a wrong path starts postgres on an empty directory.
+			for _, tc := range []struct {
+				clusterType string
+				claimName   string
+				mountPath   string
+				resources   func(*utils.KruizeResourceGenerator) []client.Object
+			}{
+				{constants.ClusterTypeOpenShift, "kruize-db-pv-claim", "/var/lib/pgsql/data",
+					(*utils.KruizeResourceGenerator).CoreNamespacedResources},
+				{constants.ClusterTypeMinikube, "kruize-db-pvc", "/var/lib/postgresql/data",
+					(*utils.KruizeResourceGenerator).CoreKubernetesNamespacedResources},
+			} {
+				generator := utils.NewKruizeResourceGenerator("test-namespace", tc.clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+				deployment := findDeployment(tc.resources(generator), "kruize-db-deployment")
+				Expect(deployment).NotTo(BeNil(), "kruize-db deployment should exist for %s", tc.clusterType)
+
+				volumes := deployment.Spec.Template.Spec.Volumes
+				Expect(volumes).To(HaveLen(1), "the database pod needs exactly one volume on %s", tc.clusterType)
+				Expect(volumes[0].PersistentVolumeClaim).NotTo(BeNil(),
+					"the database volume must come from a claim, not the node")
+				Expect(volumes[0].PersistentVolumeClaim.ClaimName).To(Equal(tc.claimName))
+
+				mounts := getContainer(deployment, "kruize-db").VolumeMounts
+				Expect(mounts).To(HaveLen(1))
+				Expect(mounts[0].Name).To(Equal(volumes[0].Name), "the mount must reference the pod's volume")
+				Expect(mounts[0].MountPath).To(Equal(tc.mountPath))
+			}
+		})
+
+		It("mounts a claim renamed in the CR", func() {
+			spec := &kruizev1alpha1.KruizeSpec{
+				PersistentVolumeClaim: &kruizev1alpha1.PersistentVolumeClaimSpec{Name: "renamed-claim"},
+			}
+			for clusterType, resources := range map[string]func(*utils.KruizeResourceGenerator) []client.Object{
+				constants.ClusterTypeOpenShift: (*utils.KruizeResourceGenerator).CoreNamespacedResources,
+				constants.ClusterTypeMinikube:  (*utils.KruizeResourceGenerator).CoreKubernetesNamespacedResources,
+			} {
+				generator := utils.NewKruizeResourceGenerator("test-namespace", clusterType, spec, getTestContext())
+				deployment := findDeployment(resources(generator), "kruize-db-deployment")
+				Expect(deployment).NotTo(BeNil())
+				Expect(deployment.Spec.Template.Spec.Volumes[0].PersistentVolumeClaim.ClaimName).
+					To(Equal("renamed-claim"), "the pod must follow spec.persistentVolumeClaim.name on %s", clusterType)
+			}
+		})
 	})
 
 	Context("Route and service creation", func() {

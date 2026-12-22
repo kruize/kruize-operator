@@ -87,43 +87,15 @@ type KruizeAppConfig struct {
 }
 
 // KruizeDBConfig defines configuration for Kruize database
+//
+// The database pod's volumes and mounts are not configurable here. The operator
+// mounts the claim it creates at the data directory of the postgres image the
+// platform runs; name, size, storage class and access modes for that claim are
+// set through spec.persistentVolumeClaim.
 type KruizeDBConfig struct {
 	// Resource requirements
 	// +optional
 	Resources *KubernetesResourceRequirements `json:"resources,omitempty"`
-
-	// Volume mounts for the container
-	// +optional
-	VolumeMounts []VolumeMount `json:"volumeMounts,omitempty"`
-
-	// Volumes for the pod
-	// +optional
-	Volumes []Volume `json:"volumes,omitempty"`
-}
-
-// VolumeMount describes a mounting of a Volume within a container
-type VolumeMount struct {
-	// Name of the volume to mount
-	Name string `json:"name"`
-
-	// Path within the container at which the volume should be mounted
-	MountPath string `json:"mountPath"`
-}
-
-// Volume represents a named volume in a pod
-type Volume struct {
-	// Name of the volume
-	Name string `json:"name"`
-
-	// PersistentVolumeClaim represents a reference to a PersistentVolumeClaim
-	// +optional
-	PersistentVolumeClaim *PersistentVolumeClaimVolumeSource `json:"persistentVolumeClaim,omitempty"`
-}
-
-// PersistentVolumeClaimVolumeSource references a PVC in the same namespace
-type PersistentVolumeClaimVolumeSource struct {
-	// ClaimName is the name of the PVC in the same namespace
-	ClaimName string `json:"claimName"`
 }
 
 // PersistentVolumeAccessMode defines the access mode for persistent volumes

@@ -227,116 +227,39 @@ func (g *KruizeResourceGenerator) getKruizeResources() corev1.ResourceRequiremen
 	}
 }
 
-// getDBVolumeMounts returns volume mounts for kruize-db with defaults
-func (g *KruizeResourceGenerator) getDBVolumeMounts() []corev1.VolumeMount {
-	defaultVolumeMounts := []corev1.VolumeMount{
-		{Name: "kruize-db-storage", MountPath: "/var/lib/pgsql/data"},
-	}
+// Data directory of the postgres image each platform runs. The two images put
+// PGDATA in different places, so the mount path is not one value.
+const (
+	openShiftDBMountPath  = "/var/lib/pgsql/data"
+	kubernetesDBMountPath = "/var/lib/postgresql/data"
+)
 
-	if g.KruizeSpec != nil && g.KruizeSpec.KruizeDB != nil && len(g.KruizeSpec.KruizeDB.VolumeMounts) > 0 {
-		volumeMounts := []corev1.VolumeMount{}
-		for _, vm := range g.KruizeSpec.KruizeDB.VolumeMounts {
-			volumeMounts = append(volumeMounts, corev1.VolumeMount{
-				Name:      vm.Name,
-				MountPath: vm.MountPath,
-			})
-		}
-		return volumeMounts
+// dbVolumeMounts mounts the database volume at the given data directory.
+//
+// Not CR-configurable. The claim the operator creates is the only volume the
+// database pod needs, and where postgres expects it is a property of the image,
+// not a deployment choice - a CR that got it wrong would start a database on an
+// empty directory. The claim's name, size, class and access modes are settable
+// through spec.persistentVolumeClaim.
+func dbVolumeMounts(mountPath string) []corev1.VolumeMount {
+	return []corev1.VolumeMount{
+		{Name: "kruize-db-storage", MountPath: mountPath},
 	}
-
-	return defaultVolumeMounts
 }
 
-// getDBVolumes returns volumes for kruize-db pod with defaults
-func (g *KruizeResourceGenerator) getDBVolumes() []corev1.Volume {
-	pvcName := g.getPVCName(DefaultOpenShiftPVCName)
-
-	defaultVolumes := []corev1.Volume{
+// dbVolumes binds the database pod to the claim named by defaultPVCName, or to
+// spec.persistentVolumeClaim.name when the CR sets one.
+func (g *KruizeResourceGenerator) dbVolumes(defaultPVCName string) []corev1.Volume {
+	return []corev1.Volume{
 		{
 			Name: "kruize-db-storage",
 			VolumeSource: corev1.VolumeSource{
 				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-					ClaimName: pvcName,
+					ClaimName: g.getPVCName(defaultPVCName),
 				},
 			},
 		},
 	}
-
-	if g.KruizeSpec != nil && g.KruizeSpec.KruizeDB != nil && len(g.KruizeSpec.KruizeDB.Volumes) > 0 {
-		volumes := []corev1.Volume{}
-		for _, v := range g.KruizeSpec.KruizeDB.Volumes {
-			volume := corev1.Volume{
-				Name: v.Name,
-			}
-			if v.PersistentVolumeClaim != nil {
-				volume.VolumeSource = corev1.VolumeSource{
-					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-						ClaimName: v.PersistentVolumeClaim.ClaimName,
-					},
-				}
-			}
-			volumes = append(volumes, volume)
-		}
-		return volumes
-	}
-
-	return defaultVolumes
-}
-
-// getDBVolumeMountsKubernetes returns volume mounts for kruize-db with Kubernetes defaults
-func (g *KruizeResourceGenerator) getDBVolumeMountsKubernetes() []corev1.VolumeMount {
-	defaultVolumeMounts := []corev1.VolumeMount{
-		{Name: "kruize-db-storage", MountPath: "/var/lib/postgresql/data"},
-	}
-
-	if g.KruizeSpec != nil && g.KruizeSpec.KruizeDB != nil && len(g.KruizeSpec.KruizeDB.VolumeMounts) > 0 {
-		volumeMounts := []corev1.VolumeMount{}
-		for _, vm := range g.KruizeSpec.KruizeDB.VolumeMounts {
-			volumeMounts = append(volumeMounts, corev1.VolumeMount{
-				Name:      vm.Name,
-				MountPath: vm.MountPath,
-			})
-		}
-		return volumeMounts
-	}
-
-	return defaultVolumeMounts
-}
-
-// getDBVolumesKubernetes returns volumes for kruize-db pod with Kubernetes defaults
-func (g *KruizeResourceGenerator) getDBVolumesKubernetes() []corev1.Volume {
-	pvcName := g.getPVCName(DefaultKubernetesPVCName)
-
-	defaultVolumes := []corev1.Volume{
-		{
-			Name: "kruize-db-storage",
-			VolumeSource: corev1.VolumeSource{
-				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-					ClaimName: pvcName,
-				},
-			},
-		},
-	}
-
-	if g.KruizeSpec != nil && g.KruizeSpec.KruizeDB != nil && len(g.KruizeSpec.KruizeDB.Volumes) > 0 {
-		volumes := []corev1.Volume{}
-		for _, v := range g.KruizeSpec.KruizeDB.Volumes {
-			volume := corev1.Volume{
-				Name: v.Name,
-			}
-			if v.PersistentVolumeClaim != nil {
-				volume.VolumeSource = corev1.VolumeSource{
-					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{
-						ClaimName: v.PersistentVolumeClaim.ClaimName,
-					},
-				}
-			}
-			volumes = append(volumes, volume)
-		}
-		return volumes
-	}
-
-	return defaultVolumes
 }
 
 // getPVCConfig returns the Kruize DB claim's storage size, storage class and
@@ -663,10 +586,10 @@ func (g *KruizeResourceGenerator) kruizeDBDeployment() *appsv1.Deployment {
 							Ports: []corev1.ContainerPort{
 								{ContainerPort: 5432},
 							},
-							VolumeMounts: g.getDBVolumeMounts(),
+							VolumeMounts: dbVolumeMounts(openShiftDBMountPath),
 						},
 					},
-					Volumes: g.getDBVolumes(),
+					Volumes: g.dbVolumes(DefaultOpenShiftPVCName),
 				},
 			},
 		},
@@ -1168,10 +1091,10 @@ func (g *KruizeResourceGenerator) kruizeDBDeploymentKubernetes() *appsv1.Deploym
 							Ports: []corev1.ContainerPort{
 								{ContainerPort: 5432},
 							},
-							VolumeMounts: g.getDBVolumeMountsKubernetes(),
+							VolumeMounts: dbVolumeMounts(kubernetesDBMountPath),
 						},
 					},
-					Volumes: g.getDBVolumesKubernetes(),
+					Volumes: g.dbVolumes(DefaultKubernetesPVCName),
 				},
 			},
 		},

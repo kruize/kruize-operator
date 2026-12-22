@@ -217,6 +217,25 @@ kubectl -n openshift-tuning create quota kruize-storage \
 A request over the quota leaves the claim Pending, which the operator reports as
 `PersistentVolumeClaimPending` on the resource.
 
+Where the volume is mounted is not configurable. The operator mounts the claim at
+the data directory of the postgres image the platform runs — `/var/lib/pgsql/data`
+on OpenShift, `/var/lib/postgresql/data` on Kubernetes — so the database pod needs
+no `volumes` or `volumeMounts` in the resource, and `spec.kruize-db` no longer
+accepts them.
+
+**The size is fixed at creation.** Reconcile creates the claim and does not modify
+it afterwards, so raising
+`spec.persistentVolumeClaim.resources.requests.storage` on an existing install has
+no effect. Grow the claim directly, which works only where the StorageClass sets
+`allowVolumeExpansion: true` (`gp3-csi` on OpenShift does; kind's `standard` does
+not):
+
+```sh
+kubectl get storageclass <class> -o jsonpath='{.allowVolumeExpansion}{"\n"}'
+kubectl -n openshift-tuning patch pvc kruize-db-pv-claim \
+  -p '{"spec":{"resources":{"requests":{"storage":"10Gi"}}}}'
+```
+
 If the claim cannot be provisioned, the Kruize pods stay Pending and the operator
 records a `PersistentVolumeClaimPending` warning on the resource:
 
@@ -224,6 +243,11 @@ records a `PersistentVolumeClaimPending` warning on the resource:
 kubectl describe kruize <name> -n <namespace>
 kubectl get storageclass          # expect one marked (default)
 ```
+
+On a `WaitForFirstConsumer` StorageClass — the default on OpenShift (`gp3-csi`) and
+on kind (`standard`) — the claim stays Pending until the `kruize-db` pod is
+scheduled. That is normal, and the operator only reports it once the pods have
+failed to come up.
 
 #### Upgrade note
 
@@ -258,8 +282,10 @@ kubectl get pv kruize-db-pv-volume kruize-db-pv
 kubectl get storageclass manual
 ```
 
-`spec.persistentVolume` has been removed from the resource. What happens to a
-manifest that still sets it depends on the client: `kubectl apply
+`spec.persistentVolume` has been removed from the resource, and so have
+`spec.kruize-db.volumes` and `spec.kruize-db.volumeMounts` — the operator mounts
+the claim itself, at the path the platform's postgres image expects. What happens
+to a manifest that still sets any of them depends on the client: `kubectl apply
 --validate=strict` (the default for `kubectl` against a server that supports it)
 rejects the unknown field, while a client that does not request strict validation
 has the field silently pruned by the API server and the resource is accepted

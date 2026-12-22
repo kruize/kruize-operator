@@ -59,12 +59,15 @@ For examples of running Kruize and the operator, see [kruize-demos](https://gith
    make install
    ```
 
-3. Deploy the operator:
-   ```sh
-   make deploy-openshift IMG=<registry>/kruize-operator:tag   # openshift-tuning
-   make deploy-minikube  IMG=<registry>/kruize-operator:tag   # monitoring
-   make deploy-kind      IMG=<registry>/kruize-operator:tag   # monitoring
-   ```
+3. Deploy the operator. Run **one** of these, for your platform only — each
+   overlay installs its own controller and the cluster-scoped objects share fixed
+   names, so running a second one takes the operand bindings away from the first:
+
+   | Platform | Command | Namespace |
+   |----------|---------|-----------|
+   | OpenShift | `make deploy-openshift IMG=<registry>/kruize-operator:tag` | `openshift-tuning` |
+   | Minikube | `make deploy-minikube IMG=<registry>/kruize-operator:tag` | `monitoring` |
+   | KIND | `make deploy-kind IMG=<registry>/kruize-operator:tag` | `monitoring` |
 
 4. Create a Kruize instance:
    ```sh

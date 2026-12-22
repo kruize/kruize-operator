@@ -5,8 +5,12 @@ Back to the [README](../README.md). See
 
 ## Building
 
-`make generate manifests` will trigger code/YAML generation and compile the operator
-controller manager.
+`make build` compiles the controller manager to `bin/manager`. It runs `manifests`,
+`generate`, `fmt` and `vet` first, so it is also the quickest way to check that a change
+builds.
+
+`make generate manifests` runs code and YAML generation only — deepcopy methods, CRDs and
+the RBAC role. It does not compile anything.
 
 `make docker-build IMG=<registry>/kruize-operator:tag` will build an OCI image. If `IMG`
 is not specified, the default image from the Makefile will be used.

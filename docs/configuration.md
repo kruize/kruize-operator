@@ -30,8 +30,12 @@ the operator was installed.
 [`config/manager/manager.yaml`](../config/manager/manager.yaml) before deploying, or set
 it afterwards:
 
+Both commands below target the namespace the **operator** is installed in —
+`openshift-tuning` by default, `monitoring` for the `local` overlay. Substitute your
+own if it differs; targeting the wrong namespace silently leaves the defaults in place.
+
 ```sh
-kubectl set env deployment/kruize-operator-controller-manager -n openshift-tuning \
+kubectl set env deployment/kruize-operator-controller-manager -n <operator-namespace> \
   DEFAULT_AUTOTUNE_IMAGE=my-registry.io/kruize/autotune_operator:custom-tag \
   DEFAULT_AUTOTUNE_UI_IMAGE=my-registry.io/kruize/kruize-ui:custom-tag \
   DEFAULT_OPTIMIZER_IMAGE=my-registry.io/kruize/kruize-optimizer:custom-tag
@@ -40,8 +44,16 @@ kubectl set env deployment/kruize-operator-controller-manager -n openshift-tunin
 **Installed from OperatorHub/OLM** — patch the Subscription, not the CSV, which OLM
 reconciles back:
 
+`--type merge` replaces `spec.config.env` wholesale rather than merging into it, so
+list every variable you want to keep, not just the ones you are changing. Check what is
+already set first:
+
 ```sh
-oc -n openshift-tuning patch subscription <subscription-name> --type merge -p '{
+oc -n <operator-namespace> get subscription <subscription-name> -o jsonpath='{.spec.config.env}'
+```
+
+```sh
+oc -n <operator-namespace> patch subscription <subscription-name> --type merge -p '{
   "spec":{"config":{"env":[
     {"name":"DEFAULT_AUTOTUNE_IMAGE","value":"my-registry.io/kruize/autotune_operator:custom-tag"},
     {"name":"DEFAULT_AUTOTUNE_UI_IMAGE","value":"my-registry.io/kruize/kruize-ui:custom-tag"},
@@ -56,6 +68,14 @@ DEFAULT_AUTOTUNE_IMAGE=my-registry.io/kruize/autotune_operator:custom-tag make r
 
 The values are read when the operator builds the operand resources, so the manager pod
 must restart first (`kubectl set env` and the Subscription patch both trigger a rollout).
+Wait for it to finish before creating or re-applying a Kruize resource — an old manager
+pod still serving during the rollout would build operands with the previous image, and
+nothing updates them afterwards:
+
+```sh
+kubectl rollout status deployment/kruize-operator-controller-manager -n <operator-namespace>
+```
+
 Existing Kruize workloads are never modified in place — see
 [Upgrade note](deployment.md#upgrade-note) for the delete-and-re-apply step.
 
@@ -74,7 +94,7 @@ does not read the shell):
 
 ```sh
 # Set a custom timeout of 60 seconds for finalizer operations
-kubectl set env deployment/kruize-operator-controller-manager -n <namespace> \
+kubectl set env deployment/kruize-operator-controller-manager -n <operator-namespace> \
   FINALIZER_TIMEOUT_SECONDS=60
 ```
 

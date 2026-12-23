@@ -44,13 +44,15 @@ kubectl set env deployment/kruize-operator-controller-manager -n <operator-names
 **Installed from OperatorHub/OLM** — patch the Subscription, not the CSV, which OLM
 reconciles back:
 
-`--type merge` replaces `spec.config.env` wholesale rather than merging into it, so
-list every variable you want to keep, not just the ones you are changing. Check what is
-already set first:
+`spec.config.env` is an atomic list: a merge patch **replaces it wholesale**, dropping
+anything already there (`FINALIZER_TIMEOUT_SECONDS`, proxy variables, and so on), and
+two people patching at once silently overwrite each other. Check what is set first:
 
 ```sh
 oc -n <operator-namespace> get subscription <subscription-name> -o jsonpath='{.spec.config.env}'
 ```
+
+**If that prints nothing**, there is nothing to preserve — create the block:
 
 ```sh
 oc -n <operator-namespace> patch subscription <subscription-name> --type merge -p '{
@@ -58,6 +60,29 @@ oc -n <operator-namespace> patch subscription <subscription-name> --type merge -
     {"name":"DEFAULT_AUTOTUNE_IMAGE","value":"my-registry.io/kruize/autotune_operator:custom-tag"},
     {"name":"DEFAULT_AUTOTUNE_UI_IMAGE","value":"my-registry.io/kruize/kruize-ui:custom-tag"},
     {"name":"DEFAULT_OPTIMIZER_IMAGE","value":"my-registry.io/kruize/kruize-optimizer:custom-tag"}]}}}'
+```
+
+**If it already has entries**, append instead of replacing. A JSON patch adds to the
+existing list, and `oc edit` additionally fails on a conflicting concurrent write
+rather than clobbering it:
+
+```sh
+oc -n <operator-namespace> patch subscription <subscription-name> --type json -p '[
+  {"op":"add","path":"/spec/config/env/-","value":{"name":"DEFAULT_AUTOTUNE_IMAGE","value":"my-registry.io/kruize/autotune_operator:custom-tag"}},
+  {"op":"add","path":"/spec/config/env/-","value":{"name":"DEFAULT_AUTOTUNE_UI_IMAGE","value":"my-registry.io/kruize/kruize-ui:custom-tag"}},
+  {"op":"add","path":"/spec/config/env/-","value":{"name":"DEFAULT_OPTIMIZER_IMAGE","value":"my-registry.io/kruize/kruize-optimizer:custom-tag"}}]'
+```
+
+```sh
+oc -n <operator-namespace> edit subscription <subscription-name>   # safest
+```
+
+A variable that is already in the list must be edited in place — appending a second
+entry with the same name is not an error, but the last one wins, which makes the
+Subscription confusing to read. Verify after either route:
+
+```sh
+oc -n <operator-namespace> get subscription <subscription-name> -o jsonpath='{.spec.config.env}'
 ```
 
 **Running locally with `make run`** — plain shell environment:

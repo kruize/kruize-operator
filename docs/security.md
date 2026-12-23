@@ -48,12 +48,30 @@ Before applying it:
 
 - **Audit your bindings first.** OLM strips the aggregated permissions on its next
   reconciliation, so any user or workload that reached a CRD *through* the default
-  `admin`/`edit` roles loses that access. Grant what is still needed explicitly first:
+  `admin`, `edit` or `view` roles loses that access — `admin` bindings as much as
+  `edit` ones. List all three:
 
   ```sh
   kubectl get clusterrolebindings,rolebindings -A \
-    -o jsonpath='{range .items[?(@.roleRef.name=="edit")]}{.metadata.namespace}{"\t"}{.metadata.name}{"\n"}{end}'
+    -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name,ROLE:.roleRef.name \
+    | grep -E ' (admin|edit|view)$'
   ```
+
+  **Grant what is still needed explicitly before you disable aggregation**, not after:
+  between the patch and the replacement bindings, every subject in that list has lost
+  its Kruize access. OLM stops generating the aggregated CRD roles once aggregation is
+  off, so create your own and bind it where it is needed:
+
+  ```sh
+  kubectl create clusterrole kruize-crd-edit \
+    --verb=get,list,watch,create,update,patch,delete --resource=kruizes.kruize.io
+  kubectl -n <namespace> create rolebinding kruize-crd-edit \
+    --clusterrole=kruize-crd-edit --user=<user>
+  ```
+
+  Only the operator's own namespace matters in practice — a Kruize resource elsewhere
+  is ignored (see the table above) — so this is usually a handful of bindings, not one
+  per tenant namespace.
 
 - **Upgrading OpenShift does not apply it.** Clusters that already have aggregation
   enabled keep it after an upgrade; the setting must be changed explicitly.

@@ -12,7 +12,7 @@ For examples of running Kruize and the operator, see [kruize-demos](https://gith
 
 | Guide | Contents |
 |-------|----------|
-| [Deployment](docs/deployment.md) | Platform overlays, namespace requirement, upgrade note, uninstalling |
+| [Deployment](docs/deployment.md) | Platform overlays, namespace requirement, storage, upgrade note, uninstalling |
 | [Configuration](docs/configuration.md) | Environment variables, custom operand images, finalizer timeout |
 | [Security](docs/security.md) | OLM role aggregation (CVE-2026-133354) and how to disable it |
 | [Building and development](docs/development.md) | Building images and bundles, running locally, tests |
@@ -34,6 +34,9 @@ For examples of running Kruize and the operator, see [kruize-demos](https://gith
 - kubectl version v1.23.0+
 - Access to a Kubernetes v1.23.0+ or OpenShift v4.12+ cluster
 - [Prometheus](https://github.com/prometheus/prometheus) (for Minikube, Kind clusters)
+- A default StorageClass — the operator creates only the database
+  PersistentVolumeClaim and the cluster provisions the volume. See
+  [Storage](docs/deployment.md#storage).
 
 **For Building/Development:**
 - Go version v1.26.0+ (updated for security patches)

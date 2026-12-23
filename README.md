@@ -72,12 +72,15 @@ For examples of running Kruize and the operator, see [kruize-demos](https://gith
    | Minikube | `make deploy-minikube IMG=<registry>/kruize-operator:tag` | `monitoring` |
    | KIND | `make deploy-kind IMG=<registry>/kruize-operator:tag` | `monitoring` |
 
-4. Create a Kruize instance:
-   ```sh
-   # For OpenShift
-   kubectl apply -f config/samples/v1alpha1_kruize.yaml -n openshift-tuning
+4. Create a Kruize instance. Again **one** only, matching the overlay you deployed in
+   step 3 — the namespace must be the operator's own:
 
-   # For Minikube/KIND
+   ```sh
+   # OpenShift
+   kubectl apply -f config/samples/v1alpha1_kruize.yaml -n openshift-tuning
+   ```
+   ```sh
+   # Minikube/KIND
    kubectl apply -f config/samples/v1alpha1_kruize.yaml -n monitoring
    ```
    >**NOTE**: Before applying for Minikube/KIND, update [`config/samples/v1alpha1_kruize.yaml`](config/samples/v1alpha1_kruize.yaml):

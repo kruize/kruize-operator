@@ -154,10 +154,20 @@ Only on the first upgrade past 0.0.8. Later upgrades need the steps above and no
 on this list.
 
 **Delete the Kruize resource before upgrading the operator**, then re-apply after.
-0.0.8's finalizer still deletes the cluster-scoped objects it created — the `manual`
-StorageClass and the hostPath PV. Upgrade first and nothing does; remove them by hand
-once nothing is bound. The operand RBAC it created is unaffected either way: it now
-ships in the bundle under the same names.
+0.0.8's finalizer deletes the cluster-scoped objects it created; after the upgrade
+nothing does, and they are left behind:
+
+```sh
+kubectl get storageclass manual
+kubectl get pv kruize-db-pv-volume kruize-db-pv
+kubectl get clusterrole kruize-recommendation-updater kruize-edit-ko instaslices-access
+kubectl get clusterrolebinding kruize-recommendation-updater-crb kruize-edit-ko-binding \
+  instaslices-access-binding kruize-monitoring-view autotune-scc-crb
+```
+
+Only the first two need removing by hand, and only once nothing is bound to them. The
+ClusterRoles and ClusterRoleBindings now ship in the bundle under those same names, so
+OLM re-creates them — leave them alone unless Kruize runs nowhere on the cluster.
 
 - **Removed CR fields:** `spec.persistentVolume`, `spec.kruize-db.volumes`,
   `.volumeMounts`, `spec.autotune_image`, `spec.autotune_ui_image`,

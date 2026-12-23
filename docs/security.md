@@ -2,7 +2,7 @@
 
 Back to the [README](../README.md).
 
-## OLM role aggregation (CVE-2026-133354 / RHSB-2026-022)
+## OLM role aggregation (CVE-2026-133354 / [RHSB-2026-022](https://access.redhat.com/security/vulnerabilities/RHSB-2026-022))
 
 On OLMv0, installing any operator makes OLM generate aggregated `admin`, `edit` and
 `view` ClusterRoles for every CRD the operator owns, and wire them into the default
@@ -26,7 +26,12 @@ Together these mean a tenant who can create a Kruize resource gains nothing from
 ## Disabling aggregation cluster-wide
 
 The actual remediation is a cluster-admin action and applies to **all** OLMv0 operators,
-not just this one:
+not just this one. **New OpenShift 5.1+ clusters ship with it already disabled** — check
+before changing anything:
+
+```sh
+kubectl get olmconfig cluster -o jsonpath='{.spec.features.roleAggregation}{"\n"}'
+```
 
 ```yaml
 apiVersion: operators.coreos.com/v1
@@ -37,12 +42,21 @@ spec:
   features:
     roleAggregation:
       disable: true
+      # optional: keep aggregation for APIs that still need it
+      enableAPIs:
+        - some.other.group/v1
 ```
 
 ```sh
 kubectl patch olmconfig cluster --type=merge \
   -p '{"spec":{"features":{"roleAggregation":{"disable":true}}}}'
 ```
+
+`enableAPIs` is the escape hatch for a cluster that cannot disable aggregation
+wholesale: APIs listed there stay aggregated even under `disable: true`. Use it for the
+operators your users actually reach through the default roles, rather than leaving
+aggregation on for everything. `kruizes.kruize.io` does not belong on that list — the
+mitigations above make the aggregated rights inert.
 
 Before applying it:
 

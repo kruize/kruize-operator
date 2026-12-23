@@ -114,48 +114,6 @@ func createKruizeDBConfig(cpuRequest, cpuLimit, memoryRequest, memoryLimit strin
 	return config
 }
 
-// createPVSpec creates a PersistentVolumeSpec with the given values
-func createPVSpec(storage, storageClassName, hostPath string, accessModes []kruizev1alpha1.PersistentVolumeAccessMode) *kruizev1alpha1.PersistentVolumeSpec {
-	spec := &kruizev1alpha1.PersistentVolumeSpec{}
-	
-	if storage != "" {
-		spec.Capacity = &kruizev1alpha1.StorageCapacity{
-			Storage: storage,
-		}
-	}
-	
-	if storageClassName != "" {
-		spec.StorageClassName = storageClassName
-	}
-	
-	if hostPath != "" {
-		spec.HostPath = &kruizev1alpha1.HostPathVolumeSource{
-			Path: hostPath,
-		}
-	}
-	
-	if len(accessModes) > 0 {
-		spec.AccessModes = accessModes
-	}
-	
-	return spec
-}
-
-// createPVCSpec creates a PersistentVolumeClaimSpec with the given values
-func createPVCSpec(storage string) *kruizev1alpha1.PersistentVolumeClaimSpec {
-	if storage == "" {
-		return nil
-	}
-	
-	return &kruizev1alpha1.PersistentVolumeClaimSpec{
-		Resources: &kruizev1alpha1.PVCResourceRequirements{
-			Requests: &kruizev1alpha1.StorageCapacity{
-				Storage: storage,
-			},
-		},
-	}
-}
-
 // findTypedResource is a helper function to find a specific resource by type, name, and optionally by label
 func findTypedResource[T client.Object](resources []client.Object, name string, labelKey string, labelValue string) T {
 	var zero T
@@ -249,18 +207,6 @@ func findDeployment(resources []client.Object, name string) *appsv1.Deployment {
 		if resource.GetObjectKind().GroupVersionKind().Kind == "Deployment" && resource.GetName() == name {
 			if deployment, ok := resource.(*appsv1.Deployment); ok {
 				return deployment
-			}
-		}
-	}
-	return nil
-}
-
-// Helper function to find a PersistentVolume in a list of resources
-func findPersistentVolume(resources []client.Object) *corev1.PersistentVolume {
-	for _, resource := range resources {
-		if resource.GetObjectKind().GroupVersionKind().Kind == "PersistentVolume" {
-			if pv, ok := resource.(*corev1.PersistentVolume); ok {
-				return pv
 			}
 		}
 	}
@@ -651,15 +597,13 @@ var _ = Describe("Kruize Controller", func() {
 		})
 
 		It("should not run cleanup when deleting a CR that targets another namespace", func() {
-			// Fixed-name cluster-scoped resources are shared by every Kruize install, so a
-			// CR that was never deployed must not be allowed to delete them on its way out.
+			// An out-of-scope CR must be released without its finalizer running any
+			// cleanup. Nothing cluster-scoped is generated any more, so the check is
+			// that the CR is let go rather than left Terminating.
 			generator := utils.NewKruizeResourceGenerator("some-other-namespace",
 				constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
-			shared := generator.ClusterScopedResources()[0]
-			Expect(k8sClient.Create(ctx, shared)).To(Succeed())
-			defer func() {
-				_ = k8sClient.Delete(ctx, shared)
-			}()
+			Expect(generator.ClusterScopedResources()).To(BeEmpty(),
+				"a shared object here would be deletable by a CR that never deployed it")
 
 			kruize := &kruizev1alpha1.Kruize{
 				ObjectMeta: metav1.ObjectMeta{
@@ -690,9 +634,6 @@ var _ = Describe("Kruize Controller", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: kruize.Name, Namespace: kruize.Namespace},
 				&kruizev1alpha1.Kruize{})).To(MatchError(ContainSubstring("not found")))
 
-			By("verifying the shared cluster-scoped resource survived")
-			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: shared.GetName()},
-				shared.DeepCopyObject().(client.Object))).To(Succeed())
 		})
 
 		It("should reject spec.namespace pointing at another namespace without requeuing", func() {
@@ -727,11 +668,11 @@ var _ = Describe("Kruize Controller", func() {
 	})
 
 	Context("Resource generation", func() {
-		It("should generate cluster-scoped resources for OpenShift", func() {
+		It("should generate no cluster-scoped resources for OpenShift", func() {
+			// Nothing cluster-scoped is left: operand RBAC is static
+			// (config/rbac-kruize/) and storage is the cluster's to provision.
 			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
-			clusterResources := generator.ClusterScopedResources()
-			Expect(clusterResources).NotTo(BeEmpty())
-			Expect(len(clusterResources)).To(BeNumerically(">", 0))
+			Expect(generator.ClusterScopedResources()).To(BeEmpty())
 		})
 
 		It("should generate namespaced resources for OpenShift", func() {
@@ -743,11 +684,9 @@ var _ = Describe("Kruize Controller", func() {
 			Expect(len(namespacedResources)).To(BeNumerically(">", 0))
 		})
 
-		It("should generate Kubernetes cluster-scoped resources", func() {
+		It("should generate no Kubernetes cluster-scoped resources", func() {
 			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
-			clusterResources := generator.KubernetesClusterScopedResources()
-			Expect(clusterResources).NotTo(BeEmpty())
-			Expect(len(clusterResources)).To(BeNumerically(">", 0))
+			Expect(generator.KubernetesClusterScopedResources()).To(BeEmpty())
 		})
 
 		It("should generate Kubernetes namespaced resources", func() {
@@ -1287,139 +1226,129 @@ var _ = Describe("Kruize Controller", func() {
 		})
 	})
 
-	Context("PersistentVolume and PVC configuration", func() {
-		It("should apply custom PV/PVC configuration for OpenShift", func() {
-			customSpec := &kruizev1alpha1.KruizeSpec{
-				PersistentVolume:      createPVSpec("2Gi", "custom-storage", "/custom/path", []kruizev1alpha1.PersistentVolumeAccessMode{kruizev1alpha1.ReadWriteOnce}),
-				PersistentVolumeClaim: createPVCSpec("1Gi"),
+	Context("PVC configuration", func() {
+		// The operator creates the claim only - no PersistentVolume, no
+		// StorageClass - so the cluster's provisioner owns the volume.
+		pvcFor := func(clusterType string, spec *kruizev1alpha1.KruizeSpec) *corev1.PersistentVolumeClaim {
+			generator := utils.NewKruizeResourceGenerator("test-namespace", clusterType, spec, getTestContext())
+			if clusterType == constants.ClusterTypeOpenShift {
+				return findPersistentVolumeClaim(generator.CoreNamespacedResources())
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, customSpec, getTestContext())
+			return findPersistentVolumeClaim(generator.CoreKubernetesNamespacedResources())
+		}
 
-			clusterResources := generator.ClusterScopedResources()
-
-			// Find the PV
-			pv := findPersistentVolume(clusterResources)
-			Expect(pv).NotTo(BeNil(), "PersistentVolume should exist")
-			Expect(pv.Spec.Capacity.Storage().String()).To(Equal("2Gi"))
-			Expect(pv.Spec.StorageClassName).To(Equal("custom-storage"))
-			Expect(pv.Spec.PersistentVolumeSource.HostPath.Path).To(Equal("/custom/path"))
-			Expect(pv.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}))
-
-			// Find the PVC
-			pvc := findPersistentVolumeClaim(generator.CoreNamespacedResources())
-			Expect(pvc).NotTo(BeNil(), "PersistentVolumeClaim should exist")
-			Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("1Gi"))
-			Expect(*pvc.Spec.StorageClassName).To(Equal("custom-storage"))
-			Expect(pvc.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}))
-		})
-
-		It("should apply custom PV/PVC configuration for Kubernetes", func() {
-			customSpec := &kruizev1alpha1.KruizeSpec{
-				PersistentVolume:      createPVSpec("3Gi", "k8s-storage", "/k8s/custom/path", []kruizev1alpha1.PersistentVolumeAccessMode{kruizev1alpha1.ReadWriteMany}),
-				PersistentVolumeClaim: createPVCSpec("2Gi"),
+		It("creates no PersistentVolume or StorageClass on either platform", func() {
+			for _, tc := range []struct {
+				clusterType string
+				resources   func(*utils.KruizeResourceGenerator) []client.Object
+			}{
+				{constants.ClusterTypeOpenShift, (*utils.KruizeResourceGenerator).ClusterScopedResources},
+				{constants.ClusterTypeMinikube, (*utils.KruizeResourceGenerator).KubernetesClusterScopedResources},
+			} {
+				generator := utils.NewKruizeResourceGenerator("test-namespace", tc.clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+				for _, obj := range tc.resources(generator) {
+					kind := obj.GetObjectKind().GroupVersionKind().Kind
+					Expect(kind).NotTo(BeElementOf("PersistentVolume", "StorageClass"),
+						"%s should not be generated for %s", kind, tc.clusterType)
+				}
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, customSpec, getTestContext())
-
-			clusterResources := generator.KubernetesClusterScopedResources()
-
-			// Find the PV
-			pv := findPersistentVolume(clusterResources)
-			Expect(pv).NotTo(BeNil(), "PersistentVolume should exist")
-			Expect(pv.Spec.Capacity.Storage().String()).To(Equal("3Gi"))
-			Expect(pv.Spec.StorageClassName).To(Equal("k8s-storage"))
-			Expect(pv.Spec.PersistentVolumeSource.HostPath.Path).To(Equal("/k8s/custom/path"))
-			Expect(pv.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}))
-
-			// Find the PVC
-			pvc := findPersistentVolumeClaim(generator.CoreKubernetesNamespacedResources())
-			Expect(pvc).NotTo(BeNil(), "PersistentVolumeClaim should exist")
-			Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("2Gi"))
-			Expect(*pvc.Spec.StorageClassName).To(Equal("k8s-storage"))
-			Expect(pvc.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}))
 		})
 
-		It("should fallback PVCStorageSize to PVStorageSize when PVCStorageSize is omitted for OpenShift", func() {
-			customSpec := &kruizev1alpha1.KruizeSpec{
-				PersistentVolume: createPVSpec("5Gi", "fallback-storage", "/fallback/path", nil),
-				// PVC not specified, should use PV storage size
+		It("applies the requested size, storage class and access modes", func() {
+			spec := &kruizev1alpha1.KruizeSpec{
+				PersistentVolumeClaim: &kruizev1alpha1.PersistentVolumeClaimSpec{
+					Name:             "custom-claim",
+					StorageClassName: "custom-storage",
+					AccessModes:      []kruizev1alpha1.PersistentVolumeAccessMode{kruizev1alpha1.ReadWriteMany},
+					Resources: &kruizev1alpha1.PVCResourceRequirements{
+						Requests: &kruizev1alpha1.StorageCapacity{Storage: "2Gi"},
+					},
+				},
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, customSpec, getTestContext())
 
-			clusterResources := generator.ClusterScopedResources()
-
-			// Find the PV
-			pv := findPersistentVolume(clusterResources)
-			Expect(pv).NotTo(BeNil(), "PersistentVolume should exist")
-			Expect(pv.Spec.Capacity.Storage().String()).To(Equal("5Gi"))
-
-			// Find the PVC and verify it uses PVStorageSize
-			pvc := findPersistentVolumeClaim(generator.CoreNamespacedResources())
-			Expect(pvc).NotTo(BeNil(), "PersistentVolumeClaim should exist")
-			// PVC should use PVStorageSize since PVCStorageSize was not specified
-			Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("5Gi"))
-		})
-
-		It("should fallback PVCStorageSize to PVStorageSize when PVCStorageSize is omitted for Kubernetes", func() {
-			customSpec := &kruizev1alpha1.KruizeSpec{
-				PersistentVolume: createPVSpec("4Gi", "k8s-fallback", "/k8s/fallback", nil),
-				// PVC not specified, should use PV storage size
+			for _, clusterType := range []string{constants.ClusterTypeOpenShift, constants.ClusterTypeMinikube} {
+				pvc := pvcFor(clusterType, spec)
+				Expect(pvc).NotTo(BeNil(), "PersistentVolumeClaim should exist for %s", clusterType)
+				Expect(pvc.Name).To(Equal("custom-claim"))
+				Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("2Gi"))
+				Expect(*pvc.Spec.StorageClassName).To(Equal("custom-storage"))
+				Expect(pvc.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}))
 			}
-			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, customSpec, getTestContext())
-
-			clusterResources := generator.KubernetesClusterScopedResources()
-
-			// Find the PV
-			pv := findPersistentVolume(clusterResources)
-			Expect(pv).NotTo(BeNil(), "PersistentVolume should exist")
-			Expect(pv.Spec.Capacity.Storage().String()).To(Equal("4Gi"))
-
-			// Find the PVC and verify it uses PVStorageSize
-			pvc := findPersistentVolumeClaim(generator.CoreKubernetesNamespacedResources())
-			Expect(pvc).NotTo(BeNil(), "PersistentVolumeClaim should exist")
-			// PVC should use PVStorageSize since PVCStorageSize was not specified
-			Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("4Gi"))
 		})
 
-		It("should use default PV/PVC configuration when ResourceConfig is nil for OpenShift", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeOpenShift, &kruizev1alpha1.KruizeSpec{}, getTestContext())
-
-			clusterResources := generator.ClusterScopedResources()
-
-			// Find the PV
-			pv := findPersistentVolume(clusterResources)
-			Expect(pv).NotTo(BeNil(), "PersistentVolume should exist")
-			Expect(pv.Spec.Capacity.Storage().String()).To(Equal("500Mi"))
-			Expect(pv.Spec.StorageClassName).To(Equal("manual"))
-			Expect(pv.Spec.PersistentVolumeSource.HostPath.Path).To(Equal("/mnt/data"))
-			Expect(pv.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}))
-
-			// Find the PVC
-			pvc := findPersistentVolumeClaim(generator.CoreNamespacedResources())
-			Expect(pvc).NotTo(BeNil(), "PersistentVolumeClaim should exist")
-			Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("500Mi"))
-			Expect(*pvc.Spec.StorageClassName).To(Equal("manual"))
-			Expect(pvc.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteMany}))
+		It("leaves storageClassName unset by default, so the cluster default provisions it", func() {
+			for clusterType, name := range map[string]string{
+				constants.ClusterTypeOpenShift: "kruize-db-pv-claim",
+				constants.ClusterTypeMinikube:  "kruize-db-pvc",
+			} {
+				pvc := pvcFor(clusterType, &kruizev1alpha1.KruizeSpec{})
+				Expect(pvc).NotTo(BeNil(), "PersistentVolumeClaim should exist for %s", clusterType)
+				Expect(pvc.Name).To(Equal(name))
+				Expect(pvc.Spec.StorageClassName).To(BeNil(), "an empty class must be omitted, not set to \"\"")
+				Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("1Gi"))
+				Expect(pvc.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}))
+			}
 		})
 
-		It("should use default PV/PVC configuration when ResourceConfig is nil for Kubernetes", func() {
-			generator := utils.NewKruizeResourceGenerator("test-namespace", constants.ClusterTypeMinikube, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+		It("writes the database onto the claim, not the container filesystem", func() {
+			// PGDATA has to land inside the mounted claim. When it does not,
+			// postgres writes to the container's own filesystem and the claim stays
+			// empty, so the database starts blank after every restart and nothing
+			// reports an error. It also has to be a subdirectory of the mount:
+			// mounting a filesystem creates lost+found at its root, and postgres
+			// will not initialise a non-empty directory.
+			for _, tc := range []struct {
+				clusterType string
+				claimName   string
+				resources   func(*utils.KruizeResourceGenerator) []client.Object
+			}{
+				{constants.ClusterTypeOpenShift, "kruize-db-pv-claim",
+					(*utils.KruizeResourceGenerator).CoreNamespacedResources},
+				{constants.ClusterTypeMinikube, "kruize-db-pvc",
+					(*utils.KruizeResourceGenerator).CoreKubernetesNamespacedResources},
+			} {
+				generator := utils.NewKruizeResourceGenerator("test-namespace", tc.clusterType, &kruizev1alpha1.KruizeSpec{}, getTestContext())
+				deployment := findDeployment(tc.resources(generator), "kruize-db-deployment")
+				Expect(deployment).NotTo(BeNil(), "kruize-db deployment should exist for %s", tc.clusterType)
 
-			clusterResources := generator.KubernetesClusterScopedResources()
+				volumes := deployment.Spec.Template.Spec.Volumes
+				Expect(volumes).To(HaveLen(1), "the database pod needs exactly one volume on %s", tc.clusterType)
+				Expect(volumes[0].PersistentVolumeClaim).NotTo(BeNil(),
+					"the database volume must come from a claim, not the node")
+				Expect(volumes[0].PersistentVolumeClaim.ClaimName).To(Equal(tc.claimName))
 
-			// Find the PV
-			pv := findPersistentVolume(clusterResources)
-			Expect(pv).NotTo(BeNil(), "PersistentVolume should exist")
-			Expect(pv.Spec.Capacity.Storage().String()).To(Equal("1Gi"))
-			Expect(pv.Spec.StorageClassName).To(Equal(""))
-			Expect(pv.Spec.PersistentVolumeSource.HostPath.Path).To(Equal("/data/postgres"))
-			Expect(pv.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}))
+				container := getContainer(deployment, "kruize-db")
+				mounts := container.VolumeMounts
+				Expect(mounts).To(HaveLen(1))
+				Expect(mounts[0].Name).To(Equal(volumes[0].Name), "the mount must reference the pod's volume")
 
-			// Find the PVC
-			pvc := findPersistentVolumeClaim(generator.CoreKubernetesNamespacedResources())
-			Expect(pvc).NotTo(BeNil(), "PersistentVolumeClaim should exist")
-			Expect(pvc.Spec.Resources.Requests.Storage().String()).To(Equal("1Gi"))
-			Expect(pvc.Spec.StorageClassName).To(BeNil())
-			Expect(pvc.Spec.AccessModes).To(Equal([]corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}))
+				var pgData string
+				for _, env := range container.Env {
+					if env.Name == "PGDATA" {
+						pgData = env.Value
+					}
+				}
+				Expect(pgData).NotTo(BeEmpty(), "PGDATA must be set on %s", tc.clusterType)
+				Expect(pgData).To(HavePrefix(mounts[0].MountPath+"/"),
+					"PGDATA %q is outside the mounted claim %q on %s - postgres would write to the container filesystem and the database would not survive a restart",
+					pgData, mounts[0].MountPath, tc.clusterType)
+			}
+		})
+
+		It("mounts a claim renamed in the CR", func() {
+			spec := &kruizev1alpha1.KruizeSpec{
+				PersistentVolumeClaim: &kruizev1alpha1.PersistentVolumeClaimSpec{Name: "renamed-claim"},
+			}
+			for clusterType, resources := range map[string]func(*utils.KruizeResourceGenerator) []client.Object{
+				constants.ClusterTypeOpenShift: (*utils.KruizeResourceGenerator).CoreNamespacedResources,
+				constants.ClusterTypeMinikube:  (*utils.KruizeResourceGenerator).CoreKubernetesNamespacedResources,
+			} {
+				generator := utils.NewKruizeResourceGenerator("test-namespace", clusterType, spec, getTestContext())
+				deployment := findDeployment(resources(generator), "kruize-db-deployment")
+				Expect(deployment).NotTo(BeNil())
+				Expect(deployment.Spec.Template.Spec.Volumes[0].PersistentVolumeClaim.ClaimName).
+					To(Equal("renamed-claim"), "the pod must follow spec.persistentVolumeClaim.name on %s", clusterType)
+			}
 		})
 	})
 
@@ -2507,6 +2436,174 @@ var _ = Describe("Duplicate Kruize CRs", func() {
 			Expect(fetched.GetFinalizers()).NotTo(ContainElement(kruizev1alpha1.KruizeFinalizer))
 		} else {
 			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+		}
+	})
+})
+
+var _ = Describe("Pending DB claim reporting", func() {
+	// The operator creates the claim but not the volume, so a cluster with no
+	// default StorageClass leaves it Pending and the pods never start. The only
+	// other symptom is a pod-readiness timeout that names nothing.
+	const ns = "default"
+
+	pvc := func(name, phase string, class *string) *corev1.PersistentVolumeClaim {
+		return &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ns},
+			Spec:       corev1.PersistentVolumeClaimSpec{StorageClassName: class},
+			Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.PersistentVolumeClaimPhase(phase)},
+		}
+	}
+
+	reportFor := func(spec kruizev1alpha1.KruizeSpec, objs ...client.Object) *record.FakeRecorder {
+		recorder := record.NewFakeRecorder(10)
+		c := fake.NewClientBuilder().WithObjects(objs...).Build()
+		r := &KruizeReconciler{Client: c, Scheme: c.Scheme(), Recorder: recorder}
+		r.reportPendingDBClaim(context.Background(), &kruizev1alpha1.Kruize{
+			ObjectMeta: metav1.ObjectMeta{Name: "kruize-sample", Namespace: ns},
+			Spec:       spec,
+		}, ns)
+		return recorder
+	}
+
+	openShift := kruizev1alpha1.KruizeSpec{Cluster_type: constants.ClusterTypeOpenShift}
+
+	report := func(objs ...client.Object) *record.FakeRecorder {
+		return reportFor(openShift, objs...)
+	}
+
+	It("names the claim and blames the cluster default when no class is set", func() {
+		recorder := report(pvc(utils.DefaultOpenShiftPVCName, "Pending", nil))
+		var event string
+		Eventually(recorder.Events).Should(Receive(&event))
+		Expect(event).To(ContainSubstring("PersistentVolumeClaimPending"))
+		Expect(event).To(ContainSubstring(utils.DefaultOpenShiftPVCName))
+		Expect(event).To(ContainSubstring("default StorageClass"))
+	})
+
+	It("names the storage class the CR asked for", func() {
+		class := "nonexistent-class"
+		recorder := report(pvc(utils.DefaultOpenShiftPVCName, "Pending", &class))
+		var event string
+		Eventually(recorder.Events).Should(Receive(&event))
+		Expect(event).To(ContainSubstring("nonexistent-class"))
+	})
+
+	It("says nothing once the claim is bound", func() {
+		Expect(report(pvc(utils.DefaultOpenShiftPVCName, "Bound", nil)).Events).NotTo(Receive())
+	})
+
+	It("ignores another workload's Pending claim in the same namespace", func() {
+		// Reporting it would blame Kruize for someone else's storage and leak
+		// the claim name to anyone who can read the CR but not the claims.
+		recorder := report(
+			pvc(utils.DefaultOpenShiftPVCName, "Bound", nil),
+			pvc("someone-elses-data", "Pending", nil),
+		)
+		Expect(recorder.Events).NotTo(Receive())
+	})
+
+	It("follows a claim renamed through the spec", func() {
+		spec := kruizev1alpha1.KruizeSpec{
+			Cluster_type:          constants.ClusterTypeMinikube,
+			PersistentVolumeClaim: &kruizev1alpha1.PersistentVolumeClaimSpec{Name: "custom-claim"},
+		}
+		recorder := reportFor(spec, pvc("custom-claim", "Pending", nil))
+		var event string
+		Eventually(recorder.Events).Should(Receive(&event))
+		Expect(event).To(ContainSubstring("custom-claim"))
+	})
+
+	It("says nothing when the claim does not exist yet", func() {
+		Expect(report().Events).NotTo(Receive())
+	})
+})
+
+var _ = Describe("Database claim ownership", func() {
+	// Owner references drive garbage collection, and a StorageClass with the
+	// usual Delete reclaim policy destroys the volume behind a deleted claim.
+	// Owning the claim would make `kubectl delete kruize` discard the database.
+	It("leaves the claim unowned while owning the workloads", func() {
+		ctx := context.Background()
+		const ns = "default"
+
+		owner := &kruizev1alpha1.Kruize{
+			ObjectMeta: metav1.ObjectMeta{Name: "claim-owner-test", Namespace: ns},
+			Spec: kruizev1alpha1.KruizeSpec{
+				Cluster_type: constants.ClusterTypeOpenShift,
+				Namespace:    ns,
+			},
+		}
+		Expect(k8sClient.Create(ctx, owner)).To(Succeed())
+		defer func() { _ = k8sClient.Delete(ctx, owner) }()
+
+		reconciler := &KruizeReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+
+		claim := &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{Name: "unowned-claim", Namespace: ns},
+			Spec: corev1.PersistentVolumeClaimSpec{
+				AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+				Resources: corev1.VolumeResourceRequirements{
+					Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")},
+				},
+			},
+		}
+		Expect(reconciler.reconcileNamespacedResource(ctx, owner, claim)).To(Succeed())
+		defer func() { _ = k8sClient.Delete(ctx, claim) }()
+
+		fetched := &corev1.PersistentVolumeClaim{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: claim.Name, Namespace: ns}, fetched)).To(Succeed())
+		Expect(fetched.OwnerReferences).To(BeEmpty(),
+			"an owned claim is garbage-collected with the CR, taking the database with it")
+
+		By("verifying other namespaced resources are still owned, so they are cleaned up")
+		service := &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: "owned-service", Namespace: ns},
+			Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 8080}}},
+		}
+		Expect(reconciler.reconcileNamespacedResource(ctx, owner, service)).To(Succeed())
+		defer func() { _ = k8sClient.Delete(ctx, service) }()
+
+		fetchedSvc := &corev1.Service{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: service.Name, Namespace: ns}, fetchedSvc)).To(Succeed())
+		Expect(fetchedSvc.OwnerReferences).NotTo(BeEmpty())
+	})
+})
+
+var _ = Describe("Storage request validation", func() {
+	// Format only: how large a Kruize database may grow is a cluster decision
+	// (ResourceQuota), not something to hardcode in the API. What the CRD does
+	// buy us is that a typo fails at apply time instead of silently falling
+	// back to the default size.
+	newCR := func(name, storage string) *kruizev1alpha1.Kruize {
+		return &kruizev1alpha1.Kruize{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+			Spec: kruizev1alpha1.KruizeSpec{
+				Cluster_type: constants.ClusterTypeOpenShift,
+				Namespace:    "default",
+				PersistentVolumeClaim: &kruizev1alpha1.PersistentVolumeClaimSpec{
+					Resources: &kruizev1alpha1.PVCResourceRequirements{
+						Requests: &kruizev1alpha1.StorageCapacity{Storage: storage},
+					},
+				},
+			},
+		}
+	}
+
+	It("rejects a malformed quantity instead of defaulting silently", func() {
+		ctx := context.Background()
+		for _, bad := range []string{"1 Gi", "big", "Gi", "1Gib", "-5Gi"} {
+			err := k8sClient.Create(ctx, newCR("malformed", bad))
+			Expect(err).To(HaveOccurred(), "storage %q should be rejected", bad)
+			Expect(err.Error()).To(ContainSubstring("spec.persistentVolumeClaim.resources.requests.storage"))
+		}
+	})
+
+	It("accepts any valid quantity, including sizes past a terabyte", func() {
+		ctx := context.Background()
+		for i, ok := range []string{"500Mi", "1Gi", "999Gi", "1000Gi", "2Ti", "500M", "1073741824"} {
+			cr := newCR(fmt.Sprintf("sized-%d", i), ok)
+			Expect(k8sClient.Create(ctx, cr)).To(Succeed(), "storage %q should be accepted", ok)
+			Expect(k8sClient.Delete(ctx, cr)).To(Succeed())
 		}
 	})
 })

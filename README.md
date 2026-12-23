@@ -106,17 +106,22 @@ kubectl set env deployment/kruize-operator-controller-manager -n <namespace> \
 Add it to the `env:` block in `config/manager/manager.yaml` to bake it into every deploy,
 or to the Subscription's `spec.config.env` for an OperatorHub/OLM install.
 
-**What finalization actually deletes:** namespace-scoped resources carry owner
-references, so Kubernetes garbage-collects them. The finalizer only deletes what
-cannot hold an owner reference — the Kruize DB PersistentVolume and the `manual`
-StorageClass. A PersistentVolume whose reclaim policy makes the backing storage
-release slowly is the usual reason the default 30s is not enough; cleanup that
-times out is retried on the next reconcile, so a CR is not left stuck.
+**What finalization actually deletes:** nothing, as of this release. The operator
+creates no cluster-scoped objects — operand RBAC is installed statically and
+storage is provisioned by the cluster — and every namespaced object it creates
+carries an owner reference, so Kubernetes garbage-collects them when the Kruize
+resource goes. The finalizer remains only to release the resource cleanly.
 
-**When to adjust the timeout:**
-- Increase if PersistentVolume deletion is slow on your storage backend
-- Increase if you experience network latency issues
-- Decrease for faster failure detection in development environments
+The database **PersistentVolumeClaim is the exception**: it is deliberately left
+unowned, so deleting the Kruize resource does not delete the claim and a
+StorageClass with the usual `Delete` reclaim policy cannot destroy the database
+with it. Remove it by hand when you mean to discard the data:
+`kubectl -n <namespace> delete pvc kruize-db-pv-claim`.
+
+**When to adjust the timeout:** the default 30s is ample now that finalization
+deletes nothing. Raise it only if API server latency makes the release itself
+time out; a timed-out cleanup is retried on the next reconcile, so the resource
+is not left stuck.
 
 ### Deployment
 
@@ -189,6 +194,71 @@ create a resource, check it for events:
 kubectl describe kruize <name> -n <namespace>
 ```
 
+#### Storage
+
+The operator creates the Kruize database **PersistentVolumeClaim** and nothing else:
+no PersistentVolume and no StorageClass. The cluster's default StorageClass
+provisions the volume, so the cluster needs one — name a different class with
+`spec.persistentVolumeClaim.storageClassName`, and set the size with
+`spec.persistentVolumeClaim.resources.requests.storage` (default `1Gi`).
+
+`spec.persistentVolumeClaim.resources.requests.storage` takes any positive
+Kubernetes quantity — the CRD rejects malformed, zero and negative sizes at
+admission, but not large ones, since how large a Kruize database may grow is a
+cluster decision. The cluster provisions
+whatever the claim asks for, so on a cluster where anyone other than a
+cluster-admin can edit Kruize resources, bound it with a quota in the operator's
+namespace:
+
+```sh
+kubectl -n openshift-tuning create quota kruize-storage \
+  --hard=requests.storage=50Gi,persistentvolumeclaims=2
+```
+
+A request over the quota leaves the claim Pending, which the operator reports as
+`PersistentVolumeClaimPending` on the resource.
+
+Where the volume is mounted is not configurable. Both platforms run the same
+postgres image, so the operator mounts the claim at `/var/lib/postgresql/data` and
+points `PGDATA` at `/var/lib/postgresql/data/pgdata` inside it. The database pod
+therefore needs no `volumes` or `volumeMounts` in the resource, and
+`spec.kruize-db` no longer accepts them.
+
+**The claim is fixed at creation.** It is created once, never reconciled, and has no
+owner reference, so it outlives the Kruize resource — deleting the resource cannot
+destroy the database. So once the claim exists, **every** `spec.persistentVolumeClaim`
+field is ignored: `storageClassName` and `accessModes` as much as the size, and a later
+resource silently reuses it. To change any of them, delete the claim — on a
+`Delete`-reclaim StorageClass, the default on most clusters, that destroys the database
+with it:
+
+```sh
+kubectl get pv -o custom-columns=NAME:.metadata.name,RECLAIM:.spec.persistentVolumeReclaimPolicy,CLAIM:.spec.claimRef.name
+```
+
+To grow it instead, resize the claim directly. That works only where the StorageClass
+sets `allowVolumeExpansion: true` (`gp3-csi` on OpenShift does; kind's `standard` does
+not):
+
+```sh
+kubectl get storageclass <class> -o jsonpath='{.allowVolumeExpansion}{"\n"}'
+kubectl -n openshift-tuning patch pvc kruize-db-pv-claim \
+  -p '{"spec":{"resources":{"requests":{"storage":"10Gi"}}}}'
+```
+
+If the claim cannot be provisioned, the Kruize pods stay Pending and the operator
+records a `PersistentVolumeClaimPending` warning on the resource:
+
+```sh
+kubectl describe kruize <name> -n <namespace>
+kubectl get storageclass          # expect one marked (default)
+```
+
+On a `WaitForFirstConsumer` StorageClass — the default on OpenShift (`gp3-csi`) and
+on kind (`standard`) — the claim stays Pending until the `kruize-db` pod is
+scheduled. That is normal, and the operator only reports it once the pods have
+failed to come up.
+
 #### Upgrade note
 
 **Required after upgrading: delete and re-apply every Kruize resource.** The operator
@@ -202,8 +272,23 @@ what a running operand is on:
 kubectl -n openshift-tuning get deploy -o jsonpath='{range .items[*]}{.metadata.name}{"\t"}{.spec.template.spec.containers[*].image}{"\n"}{end}'
 ```
 
+This leaves the claim behind, by design, so an install from an earlier release keeps its
+old `manual`-class volume and reuses it. Remove the Kruize resource, then optionally the
+claim, then re-apply:
+
 ```sh
 kubectl -n openshift-tuning delete kruize <name>     # operands go with it, via owner references
+```
+
+Only to start clean on the default class, and only after checking the reclaim policy
+above — on `Delete` this destroys the database. The claim cannot go before the resource:
+it stays `Terminating` while any pod still mounts it.
+
+```sh
+kubectl -n openshift-tuning delete pvc kruize-db-pv-claim
+```
+
+```sh
 kubectl -n openshift-tuning apply -f config/samples/v1alpha1_kruize.yaml
 kubectl -n openshift-tuning get deployment kruize -o jsonpath='{.spec.template.spec.containers[0].image}'
 ```
@@ -211,11 +296,36 @@ kubectl -n openshift-tuning get deployment kruize -o jsonpath='{.spec.template.s
 The same step picks up new `DEFAULT_*_IMAGE` values; see
 [Running custom operand images](#running-custom-operand-images).
 
+An earlier release created a `manual` StorageClass and a hostPath
+PersistentVolume for the database. Neither is created any more, and neither is
+deleted — the operator no longer touches cluster-scoped storage at all, so the
+leftovers stay until an admin removes them. Delete them by hand once nothing is
+bound to them:
+
+```sh
+kubectl get pv kruize-db-pv-volume kruize-db-pv
+kubectl get storageclass manual
+```
+
+`spec.persistentVolume` has been removed from the resource, and so have
+`spec.kruize-db.volumes` and `spec.kruize-db.volumeMounts` — the operator mounts
+the claim itself, at the path the platform's postgres image expects. What happens
+to a manifest that still sets any of them depends on the client: `kubectl apply
+--validate=strict` (the default for `kubectl` against a server that supports it)
+rejects the unknown field, while a client that does not request strict validation
+has the field silently pruned by the API server and the resource is accepted
+without it. Either way the setting has no effect — check your manifests rather
+than relying on an error.
+
+Existing installs keep their bound claim; only a fresh install uses the cluster's
+provisioner.
+
 If an earlier release deployed Kruize from a resource whose namespace (or
 `spec.namespace`) was not the operator's, that resource is no longer reconciled.
-Delete it — its Deployments, Services and PVC are removed with it, via owner
-references — but note that the cluster-scoped objects it created are **not**
-removed automatically:
+Delete it — its Deployments and Services are removed with it, via owner
+references. Its database claim is not: the claim is unowned so that deleting a
+Kruize resource never discards the data. Neither are the cluster-scoped objects
+it created:
 
 - ClusterRoles `kruize-recommendation-updater`, `kruize-edit-ko`, `instaslices-access`
 - ClusterRoleBindings `kruize-recommendation-updater-crb`, `kruize-edit-ko-binding`,

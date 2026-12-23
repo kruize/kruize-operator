@@ -44,10 +44,6 @@ type KruizeSpec struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Namespace",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:text"}
 	Namespace string `json:"namespace"`
 
-	// Persistent Volume configuration
-	// +optional
-	PersistentVolume *PersistentVolumeSpec `json:"persistentVolume,omitempty"`
-
 	// Persistent Volume Claim configuration
 	// +optional
 	PersistentVolumeClaim *PersistentVolumeClaimSpec `json:"persistentVolumeClaim,omitempty"`
@@ -91,43 +87,15 @@ type KruizeAppConfig struct {
 }
 
 // KruizeDBConfig defines configuration for Kruize database
+//
+// The database pod's volumes and mounts are not configurable here. The operator
+// mounts the claim it creates at the postgres data directory; name, size,
+// storage class and access modes for that claim are set through
+// spec.persistentVolumeClaim.
 type KruizeDBConfig struct {
 	// Resource requirements
 	// +optional
 	Resources *KubernetesResourceRequirements `json:"resources,omitempty"`
-
-	// Volume mounts for the container
-	// +optional
-	VolumeMounts []VolumeMount `json:"volumeMounts,omitempty"`
-
-	// Volumes for the pod
-	// +optional
-	Volumes []Volume `json:"volumes,omitempty"`
-}
-
-// VolumeMount describes a mounting of a Volume within a container
-type VolumeMount struct {
-	// Name of the volume to mount
-	Name string `json:"name"`
-
-	// Path within the container at which the volume should be mounted
-	MountPath string `json:"mountPath"`
-}
-
-// Volume represents a named volume in a pod
-type Volume struct {
-	// Name of the volume
-	Name string `json:"name"`
-
-	// PersistentVolumeClaim represents a reference to a PersistentVolumeClaim
-	// +optional
-	PersistentVolumeClaim *PersistentVolumeClaimVolumeSource `json:"persistentVolumeClaim,omitempty"`
-}
-
-// PersistentVolumeClaimVolumeSource references a PVC in the same namespace
-type PersistentVolumeClaimVolumeSource struct {
-	// ClaimName is the name of the PVC in the same namespace
-	ClaimName string `json:"claimName"`
 }
 
 // PersistentVolumeAccessMode defines the access mode for persistent volumes
@@ -145,35 +113,9 @@ const (
 	ReadWriteOncePod PersistentVolumeAccessMode = "ReadWriteOncePod"
 )
 
-// PersistentVolumeSpec defines PersistentVolume configuration
-type PersistentVolumeSpec struct {
-	// Name of the PersistentVolume
-	// +optional
-	Name string `json:"name,omitempty"`
-
-	// Storage class name
-	// +optional
-	StorageClassName string `json:"storageClassName,omitempty"`
-
-	// Capacity defines the storage capacity
-	// +optional
-	Capacity *StorageCapacity `json:"capacity,omitempty"`
-
-	// Access modes for the persistent volume
-	// +optional
-	// +kubebuilder:validation:MaxItems=4
-	AccessModes []PersistentVolumeAccessMode `json:"accessModes,omitempty"`
-
-	// Host path configuration
-	// +optional
-	HostPath *HostPathVolumeSource `json:"hostPath,omitempty"`
-
-	// Labels for the PersistentVolume
-	// +optional
-	Labels map[string]string `json:"labels,omitempty"`
-}
-
-// PersistentVolumeClaimSpec defines PersistentVolumeClaim configuration
+// PersistentVolumeClaimSpec defines PersistentVolumeClaim configuration.
+// The operator creates only the claim; the cluster's StorageClass provisions the
+// volume behind it.
 type PersistentVolumeClaimSpec struct {
 	// Name of the PersistentVolumeClaim
 	// +optional
@@ -199,15 +141,14 @@ type PersistentVolumeClaimSpec struct {
 
 // StorageCapacity defines storage capacity
 type StorageCapacity struct {
-	// Storage size (e.g., "500Mi", "1Gi")
+	// Storage size for the Kruize database claim (e.g. "500Mi", "1Gi", "2Ti").
+	// The pattern is the Kubernetes quantity grammar restricted to positive
+	// values, so malformed, zero and negative sizes are rejected at admission
+	// instead of falling back to the default. Bound how large it may be with a
+	// ResourceQuota on requests.storage; that is cluster policy, not ours.
 	// +optional
+	// +kubebuilder:validation:Pattern=`^\+?(([0-9]*[1-9][0-9]*(\.[0-9]*)?)|([0-9]+\.[0-9]*[1-9][0-9]*)|(\.[0-9]*[1-9][0-9]*))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?[0-9]+))?$`
 	Storage string `json:"storage,omitempty"`
-}
-
-// HostPathVolumeSource represents a host path mapped into a pod
-type HostPathVolumeSource struct {
-	// Path of the directory on the host
-	Path string `json:"path"`
 }
 
 // PVCResourceRequirements describes the storage resources required by a PVC
@@ -231,7 +172,7 @@ type KruizeStatus struct {
 // the operator to deploy the Kruize application.
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-// +operator-sdk:csv:customresourcedefinitions:resources={{Deployment,v1},{Service,v1},{ServiceAccount,v1},{ConfigMap,v1},{PersistentVolume,v1},{PersistentVolumeClaim,v1},{StorageClass,v1}}
+// +operator-sdk:csv:customresourcedefinitions:resources={{Deployment,v1},{Service,v1},{ServiceAccount,v1},{ConfigMap,v1},{PersistentVolumeClaim,v1}}
 type Kruize struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

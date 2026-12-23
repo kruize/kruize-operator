@@ -38,43 +38,12 @@ metadata:
                   "cpu": "0.5",
                   "memory": "100Mi"
                 }
-              },
-              "volumeMounts": [
-                {
-                  "mountPath": "/var/lib/pgsql/data",
-                  "name": "kruize-db-storage"
-                }
-              ],
-              "volumes": [
-                {
-                  "name": "kruize-db-storage",
-                  "persistentVolumeClaim": {
-                    "claimName": "kruize-db-pv-claim"
-                  }
-                }
-              ]
+              }
             },
             "namespace": "openshift-tuning",
-            "persistentVolume": {
-              "accessModes": [
-                "ReadWriteMany"
-              ],
-              "capacity": {
-                "storage": "500Mi"
-              },
-              "hostPath": {
-                "path": "/mnt/data"
-              },
-              "labels": {
-                "app": "kruize-db",
-                "type": "local"
-              },
-              "name": "kruize-db-pv-volume",
-              "storageClassName": "manual"
-            },
             "persistentVolumeClaim": {
               "accessModes": [
-                "ReadWriteMany"
+                "ReadWriteOnce"
               ],
               "labels": {
                 "app": "kruize-db"
@@ -82,10 +51,9 @@ metadata:
               "name": "kruize-db-pv-claim",
               "resources": {
                 "requests": {
-                  "storage": "500Mi"
+                  "storage": "1Gi"
                 }
-              },
-              "storageClassName": "manual"
+              }
             }
           }
         }
@@ -93,7 +61,7 @@ metadata:
     capabilities: Basic Install
     categories: Monitoring, Developer Tools
     containerImage: quay.io/kruize/kruize-operator:0.0.8
-    createdAt: "2026-12-18T07:13:41Z"
+    createdAt: "2026-12-22T06:25:56Z"
     description: Resource optimization tool for Kubernetes workloads
     operatorframework.io/suggested-namespace: openshift-tuning
     operators.operatorframework.io/builder: operator-sdk-v1.42.2
@@ -120,9 +88,6 @@ spec:
       - kind: Deployment
         name: ""
         version: v1
-      - kind: PersistentVolume
-        name: ""
-        version: v1
       - kind: PersistentVolumeClaim
         name: ""
         version: v1
@@ -130,9 +95,6 @@ spec:
         name: ""
         version: v1
       - kind: ServiceAccount
-        name: ""
-        version: v1
-      - kind: StorageClass
         name: ""
         version: v1
       specDescriptors:
@@ -184,12 +146,12 @@ spec:
     **Optional resource and storage fields (applicable to all cluster types):**
     - **kruize.resources**: Resource limits and requests for Kruize container
     - **kruize-db.resources**: Resource limits and requests for Kruize database container
-    - **persistentVolume**: PersistentVolume configuration for database storage
     - **persistentVolumeClaim**: PersistentVolumeClaim configuration for database storage
 
-    Note: For local development on **minikube/kind** clusters, these resource configurations, PersistentVolume, and
-    PersistentVolumeClaim can be omitted. For other environments (including **OpenShift**) and non-local/minikube/kind
-    setups, configuring these fields is recommended.
+    Note: the operator creates the PersistentVolumeClaim only - the cluster's default StorageClass provisions the
+    volume behind it, so the cluster needs one (or a class named in **persistentVolumeClaim.storageClassName**).
+    These fields can be omitted on **minikube/kind** and on any cluster whose default StorageClass suits the
+    Kruize database.
 
     ### Recommended Namespaces
     - **OpenShift clusters**: Use **openshift-tuning** namespace
@@ -245,16 +207,6 @@ spec:
           verbs:
           - create
           - patch
-        - apiGroups:
-          - ""
-          resources:
-          - persistentvolumes
-          verbs:
-          - create
-          - delete
-          - get
-          - list
-          - watch
         - apiGroups:
           - ""
           resources:
@@ -422,22 +374,6 @@ spec:
           - routes
           verbs:
           - create
-          - get
-          - list
-          - watch
-        - apiGroups:
-          - security.openshift.io
-          resources:
-          - securitycontextconstraints
-          verbs:
-          - use
-        - apiGroups:
-          - storage.k8s.io
-          resources:
-          - storageclasses
-          verbs:
-          - create
-          - delete
           - get
           - list
           - watch

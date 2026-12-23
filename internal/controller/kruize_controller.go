@@ -31,6 +31,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/api/errors"
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 
 	// runtime for finding directorys
 	DirRuntime "runtime"
@@ -94,18 +95,19 @@ func (r *KruizeReconciler) event(obj runtime.Object, reason, message string) {
 //+kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch
 //+kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create
 //+kubebuilder:rbac:groups=route.openshift.io,resources=routes,verbs=get;list;watch;create
-// Cluster-scoped resources: delete required (cannot use OwnerReferences)
-//+kubebuilder:rbac:groups="",resources=persistentvolumes,verbs=get;list;watch;create;delete
-//+kubebuilder:rbac:groups=storage.k8s.io,resources=storageclasses,verbs=get;create;list;watch;delete
-// NOTE: no serviceaccounts, roles, rolebindings, clusterroles or
-// clusterrolebindings verbs. The operand's identity and RBAC ship as static
-// bundle objects (config/rbac-kruize/), so the controller can mint neither
-// namespaced nor cluster-wide grants (CVE-2026-133354).
+// NOTE: no cluster-scoped verbs at all. The operand's identity and RBAC ship as
+// static bundle objects (config/rbac-kruize/), so the controller can mint
+// neither namespaced nor cluster-wide grants; and storage is the cluster's to
+// provision, so the only storage object the operator creates is the namespaced
+// PersistentVolumeClaim above - no PersistentVolume, no StorageClass
+// (CVE-2026-133354). Everything it does create carries an owner reference.
 // Read-only permissions
 //+kubebuilder:rbac:groups=inference.redhat.com,resources=instaslices,verbs=get;list;watch
 //+kubebuilder:rbac:groups=extensions,resources=ingresses,verbs=get;list;watch
 //+kubebuilder:rbac:groups=networking.k8s.io,resources=ingresses,verbs=get;list;watch
-//+kubebuilder:rbac:groups=security.openshift.io,resources=securitycontextconstraints,verbs=use
+// No `use` on securitycontextconstraints: it was only needed to mint
+// autotune-scc-crb, which is static bundle YAML now. The manager runs under
+// restricted-v2.
 //+kubebuilder:rbac:groups=apiextensions.k8s.io,resources=customresourcedefinitions,verbs=get;list;watch
 //+kubebuilder:rbac:groups=monitoring.coreos.com,resources=prometheuses,verbs=get;list;watch
 //+kubebuilder:rbac:groups=monitoring.coreos.com,resources=prometheuses/api,verbs=get;create;update
@@ -174,13 +176,10 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		return ctrl.Result{}, reconcile.TerminalError(err)
 	}
 
-	// Only one Kruize CR is honoured per namespace. Every CR generates the same
-	// fixed resource names, so a second one would adopt the first's deployment,
-	// and deleting it would take the first's PV and StorageClass with it. Oldest
-	// deployable CR wins; a loser is stripped of its finalizer so it can never
-	// run cleanup against the shared resources. This runs on the deletion path
-	// too: a loser owns nothing, so finalizing it would delete the active
-	// installation's cluster-scoped resources, which share its fixed names.
+	// One Kruize CR per namespace: they all generate the same fixed names, so a
+	// second CR would adopt the first's deployments, services and claim. Oldest
+	// wins; a loser loses its finalizer so it can never clean up shared resources,
+	// on the deletion path too.
 	active, err := r.activeKruize(ctx, kruize)
 	if err != nil {
 		return ctrl.Result{}, err
@@ -251,11 +250,47 @@ func (r *KruizeReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	err = r.waitForKruizePods(ctx, targetNamespace, 5*time.Minute)
 	if err != nil {
 		logger.Error(err, "Kruize pods not ready yet")
+		r.reportPendingDBClaim(ctx, kruize, targetNamespace)
 		return ctrl.Result{RequeueAfter: 30 * time.Second}, err
 	}
 
 	logger.Info("All Kruize pods are ready!", "namespace", targetNamespace)
 	return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
+}
+
+// reportPendingDBClaim surfaces an unbound database claim on the CR. The operator
+// creates the claim but not the volume behind it, so on a cluster with no default
+// StorageClass the claim stays Pending forever and the pods never start. Without
+// this the only symptom is a pod-readiness timeout that names nothing.
+//
+// Only Kruize's own claim is looked at: another workload's Pending claim in this
+// namespace is not Kruize's problem to report, and naming it in an event would
+// leak it to anyone who can read the CR but not the claims.
+func (r *KruizeReconciler) reportPendingDBClaim(ctx context.Context, kruize *kruizev1alpha1.Kruize, namespace string) {
+	logger := log.FromContext(ctx)
+
+	name := utils.DBPersistentVolumeClaimName(&kruize.Spec, kruize.Spec.Cluster_type)
+	pvc := &corev1.PersistentVolumeClaim{}
+	if err := r.Get(ctx, types.NamespacedName{Name: name, Namespace: namespace}, pvc); err != nil {
+		if !errors.IsNotFound(err) {
+			logger.Error(err, "Failed to read the Kruize database claim", "name", name, "namespace", namespace)
+		}
+		return
+	}
+
+	if pvc.Status.Phase != corev1.ClaimPending {
+		return
+	}
+
+	provisioner := "the cluster's default StorageClass"
+	if pvc.Spec.StorageClassName != nil && *pvc.Spec.StorageClassName != "" {
+		provisioner = fmt.Sprintf("StorageClass %q", *pvc.Spec.StorageClassName)
+	}
+	msg := fmt.Sprintf("PersistentVolumeClaim %q is still Pending - %s has not provisioned a volume. "+
+		"On a WaitForFirstConsumer StorageClass, check the kruize-db pod's events first.",
+		pvc.Name, provisioner)
+	logger.Info(msg)
+	r.event(kruize, "PersistentVolumeClaimPending", msg)
 }
 
 // finalizeKruize cleans up all resources created by the operator
@@ -296,7 +331,9 @@ func (r *KruizeReconciler) finalizeKruize(ctx context.Context, kruize *kruizev1a
 
 	logger.Info("Namespace-scoped resources will be automatically deleted by Kubernetes garbage collection via OwnerReferences")
 
-	// List of cluster-scoped resources to delete
+	// Both generators return empty - the operator creates no cluster-scoped
+	// objects. Kept only because CRs from earlier releases still carry the
+	// finalizer; dropping this would strand them undeletable.
 	var clusterScopedResources []client.Object
 	if clusterType == constants.ClusterTypeOpenShift {
 		clusterScopedResources = k8sObjectGenerator.ClusterScopedResources()
@@ -709,9 +746,19 @@ func (r *KruizeReconciler) reconcileClusterResource(ctx context.Context, obj cli
 // Helper for namespace scoped resources that get an owner reference
 func (r *KruizeReconciler) reconcileNamespacedResource(ctx context.Context, owner v1.Object, obj client.Object) error {
 	log := log.FromContext(ctx)
-	// Set the owner reference
-	if err := controllerutil.SetControllerReference(owner, obj, r.Scheme); err != nil {
-		return fmt.Errorf("Failed to set owner reference on %s %s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetName(), err)
+
+	// The database claim is deliberately left unowned. Owner references drive
+	// garbage collection, and a StorageClass with the usual Delete reclaim
+	// policy destroys the volume behind a deleted claim - so owning it would
+	// mean `kubectl delete kruize` silently discards the database. Workloads
+	// are cheap to recreate; the data is not. This also keeps a second CR's
+	// deletion from taking the running installation's data with it. The claim
+	// is left behind on uninstall and reused on reinstall; removing it is an
+	// admin decision (see the Storage section of the README).
+	if _, isClaim := obj.(*corev1.PersistentVolumeClaim); !isClaim {
+		if err := controllerutil.SetControllerReference(owner, obj, r.Scheme); err != nil {
+			return fmt.Errorf("Failed to set owner reference on %s %s: %w", obj.GetObjectKind().GroupVersionKind().Kind, obj.GetName(), err)
+		}
 	}
 
 	found := obj.DeepCopyObject().(client.Object)

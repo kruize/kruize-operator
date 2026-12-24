@@ -60,15 +60,15 @@ metadata:
       ]
     capabilities: Basic Install
     categories: Monitoring, Developer Tools
-    containerImage: quay.io/kruize/kruize-operator:0.0.8
-    createdAt: "2026-12-22T06:25:56Z"
+    containerImage: quay.io/kruize/kruize-operator:0.0.9
+    createdAt: "2026-12-23T10:29:35Z"
     description: Resource optimization tool for Kubernetes workloads
     operatorframework.io/suggested-namespace: openshift-tuning
     operators.operatorframework.io/builder: operator-sdk-v1.42.2
     operators.operatorframework.io/project_layout: go.kubebuilder.io/v4
     repository: https://github.com/kruize/kruize-operator
     support: Kruize Community
-  name: kruize-operator.v0.0.8
+  name: kruize-operator.v0.0.9
   namespace: placeholder
 spec:
   apiservicedefinitions: {}
@@ -422,7 +422,7 @@ spec:
                   valueFrom:
                     fieldRef:
                       fieldPath: metadata.namespace
-                image: quay.io/kruize/kruize-operator:0.0.8
+                image: quay.io/kruize/kruize-operator:0.0.9
                 livenessProbe:
                   httpGet:
                     path: /healthz
@@ -526,4 +526,4 @@ spec:
   minKubeVersion: 1.23.0
   provider:
     name: Kruize
-  version: 0.0.8
+  version: 0.0.9

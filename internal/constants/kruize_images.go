@@ -39,7 +39,7 @@ const (
 	defaultUIImageTag = "0.1.0"
 	
 	// defaultOptimizerImageTag is the default tag for Kruize Optimizer image
-	defaultOptimizerImageTag = "0.0.3"
+	defaultOptimizerImageTag = "0.0.2"
 	
 	// defaultAutotuneImageRepo is the default repository for Kruize Autotune image
 	defaultAutotuneImageRepo = "quay.io/kruize/autotune_operator"
@@ -60,21 +60,29 @@ var (
 	defaultOptimizerImage  string
 )
 
-// resolveImage returns the value of envName if it is set and non-empty,
-// otherwise repo:tag.
-func resolveImage(envName, repo, tag string) string {
-	if envImage := os.Getenv(envName); envImage != "" {
-		return envImage
-	}
-	return repo + ":" + tag
-}
-
 // init resolves the default images by checking environment variables once at package initialization.
 // This caching approach improves performance and makes behavior more predictable.
 func init() {
-	defaultAutotuneImage = resolveImage(envAutotuneImage, defaultAutotuneImageRepo, defaultAutotuneImageTag)
-	defaultUIImage = resolveImage(envUIImage, defaultUIImageRepo, defaultUIImageTag)
-	defaultOptimizerImage = resolveImage(envOptimizerImage, defaultOptimizerImageRepo, defaultOptimizerImageTag)
+	// Resolve Autotune image
+	if envImage := os.Getenv(envAutotuneImage); envImage != "" {
+		defaultAutotuneImage = envImage
+	} else {
+		defaultAutotuneImage = defaultAutotuneImageRepo + ":" + defaultAutotuneImageTag
+	}
+	
+	// Resolve Autotune UI image
+	if envImage := os.Getenv(envUIImage); envImage != "" {
+		defaultUIImage = envImage
+	} else {
+		defaultUIImage = defaultUIImageRepo + ":" + defaultUIImageTag
+	}
+	
+	// Resolve Optimizer image
+	if envImage := os.Getenv(envOptimizerImage); envImage != "" {
+		defaultOptimizerImage = envImage
+	} else {
+		defaultOptimizerImage = defaultOptimizerImageRepo + ":" + defaultOptimizerImageTag
+	}
 }
 
 // GetDefaultAutotuneImage returns the cached default Autotune image.

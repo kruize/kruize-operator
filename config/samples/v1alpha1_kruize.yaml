@@ -8,25 +8,40 @@ metadata:
 spec:
   # Supported values: "openshift", "minikube", "kind"
   cluster_type: "openshift"
-  # Operand images are set by the operator, not here.
-  # Must equal the namespace this CR is created in, which is the operator's own
-  # namespace: "openshift-tuning" on OpenShift, "monitoring" on Minikube/KIND.
+  autotune_image: "quay.io/kruize/autotune_operator:0.12.1"
+  autotune_ui_image: "quay.io/kruize/kruize-ui:0.1.0"
+  optimizer_image: "quay.io/kruize/kruize-optimizer:0.0.2"
+  # For OpenShift, use: "openshift-tuning", Minikube/KIND, use: "monitoring"
   namespace: "openshift-tuning"
   
   # Optional: Resource configuration for Kruize components
   # If not specified, default values will be used
-  # Persistent Volume Claim configuration. The operator creates only the claim;
-  # leave storageClassName out to use the cluster's default StorageClass.
+  # Persistent Volume configuration
+  persistentVolume:
+    name: "kruize-db-pv-volume"
+    storageClassName: "manual"
+    capacity:
+      storage: "500Mi"
+    accessModes:
+      - "ReadWriteMany"
+    hostPath:
+      path: "/mnt/data"
+    labels:
+      type: "local"
+      app: "kruize-db"
+  
+  # Persistent Volume Claim configuration
   persistentVolumeClaim:
     name: "kruize-db-pv-claim"
+    storageClassName: "manual"
     accessModes:
-      - "ReadWriteOnce"
+      - "ReadWriteMany"
     resources:
       requests:
-        storage: "1Gi"
+        storage: "500Mi"
     labels:
       app: "kruize-db"
-
+  
   # Database resource configuration
   kruize-db:
     resources:
@@ -36,10 +51,18 @@ spec:
       limits:
         memory: "100Mi"
         cpu: "0.5"
-    # The database volume is mounted by the operator, at the data directory of
-    # the postgres image this platform runs. Configure the claim itself above,
-    # under persistentVolumeClaim.
-
+    
+    # Volume mount configuration (container-level)
+    volumeMounts:
+      - name: "kruize-db-storage"
+        mountPath: "/var/lib/pgsql/data"
+    
+    # Volume configuration (pod-level)
+    volumes:
+      - name: "kruize-db-storage"
+        persistentVolumeClaim:
+          claimName: "kruize-db-pv-claim"
+  
   # Kruize application resource configuration
   kruize:
     resources:
